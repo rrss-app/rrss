@@ -22,6 +22,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ### Fixed
 
+- Curly apostrophes, quotes and ellipses in English text no longer render full-width in the Chinese interface, so words like “can’t” stay tight. Quotes next to Chinese characters keep their full width, including inside mixed-language paragraphs.
 - Option switches in settings rows such as "AI output language" and the hidden-article "Spot check" no longer stretch across half the row; they take only the width of their options.
 
 ## [0.5.1] - 2026-11-24

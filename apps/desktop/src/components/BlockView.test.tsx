@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BlockView, LIBRARY_FIXTURE, LIBRARY_FIXTURE_EN, parseDocument, readSelection } from "./BlockView";
 import { api } from "../lib/api";
 import { WebLinksContext } from "../lib/webLinks";
+import { rangesFor } from "./searchTermHighlight";
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,6 +20,20 @@ function mount(node: ReactNode) {
   });
   return { host, root, unmount: () => { act(() => root.unmount()); host.remove(); } };
 }
+
+describe("western punctuation", () => {
+  it("narrows quotes by their neighbours across inline nodes and keeps the text searchable", () => {
+    const doc = { v: 1, blocks: [
+      { t: "p", inlines: [{ t: "t", text: "She said “" }, { t: "e", children: [{ t: "t", text: "don’t" }] }, { t: "t", text: "” and 他说“好”" }] },
+    ] };
+    const { host, unmount } = mount(<BlockView document={doc} />);
+    const block = host.querySelector<HTMLElement>('[data-block-id="0"]')!;
+    expect(block.textContent).toBe("She said “don’t” and 他说“好”");
+    expect([...block.querySelectorAll(".latin-punct")].map((el) => el.textContent)).toEqual(["“", "’", "”"]);
+    expect(rangesFor(block, "don’t”").map((range) => range.toString())).toEqual(["don’t”"]);
+    unmount();
+  });
+});
 
 describe("tables", () => {
   it("renders a header row, aligned cells and inline formatting, and links stay clickable", () => {

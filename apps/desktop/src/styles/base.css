@@ -64,6 +64,11 @@ kbd, .kbd {
 }
 .muted { color: var(--text-muted); }
 .mono { font-family: var(--font-mono); font-size: 12px; }
+/*
+ * 西文语境里的弯引号、撇号与省略号（components/punctuate.tsx 判定）：中文字体默认画全角，
+ * 改用字体自带的比例宽度字形（OpenType pwid），字体不变；西文字体没有这个特性，不受影响。
+ */
+.latin-punct { font-variant-east-asian: proportional-width; }
 .row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 .toolbar-spacer { flex: 1; min-width: 0; }
 

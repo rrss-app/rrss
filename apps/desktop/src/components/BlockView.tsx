@@ -8,12 +8,14 @@ import { api, copyText, isSafeHttpUrl, openExternal } from "../lib/api";
 import { formatNotice } from "../lib/notice";
 import { parseDocument, type Block, type Document, type Inline, type TableBlock } from "../lib/blockIr";
 import { inlineText } from "../lib/readingTime";
+import { latinPunctuation } from "../lib/punctuation";
 import { readSelection, type SelectedBlock, type SelectionPick } from "../lib/selection";
 import { EmbedBlock } from "./EmbedBlock";
 import { DigestSourceMarks } from "./DigestSourcePreview";
 import { FloatingMenu, keepsNativeContextMenu } from "./FloatingMenu";
 import { Icon } from "./Icon";
 import { CodeText } from "./CodeText";
+import { punctuate } from "./punctuate";
 import type { EmbedCoverView } from "../bindings";
 export { readSelection } from "../lib/selection";
 export type { SelectionPick } from "../lib/selection";
@@ -27,24 +29,33 @@ const readerBody = (el: Element | null) => el?.closest<HTMLElement>(".drawer.rea
 type SelMenu = SelectionPick & { x: number; y: number; boundary: HTMLElement | null; selection?: DOMRect };
 export type ReaderSelection = SelectionPick & { boundary: HTMLElement; selection: DOMRect; opener: Element | null };
 
-function renderInlines(nodes: Inline[], onOpenUrl?: (href: string) => void): ReactNode {
+/** 标点宽度按整段判断：`at` 是下一个节点在 `inlineText` 拼出的整段文字里的起点。 */
+type PunctCursor = { marks: readonly number[]; at: number };
+
+function renderInlines(nodes: Inline[], onOpenUrl?: (href: string) => void, cursor: PunctCursor = { marks: latinPunctuation(inlineText(nodes)), at: 0 }): ReactNode {
   return nodes.map((n, i) => {
     switch (n.t) {
-      case "t":
-        return <span key={i}>{n.text}</span>;
+      case "t": {
+        const at = cursor.at;
+        cursor.at += n.text.length;
+        return <span key={i}>{punctuate(n.text, cursor.marks, at)}</span>;
+      }
       case "s":
-        return <strong key={i}>{renderInlines(n.children, onOpenUrl)}</strong>;
+        return <strong key={i}>{renderInlines(n.children, onOpenUrl, cursor)}</strong>;
       case "e":
-        return <em key={i}>{renderInlines(n.children, onOpenUrl)}</em>;
+        return <em key={i}>{renderInlines(n.children, onOpenUrl, cursor)}</em>;
       case "style": {
         const Tag = n.style;
-        return <Tag key={i}>{renderInlines(n.children, onOpenUrl)}</Tag>;
+        return <Tag key={i}>{renderInlines(n.children, onOpenUrl, cursor)}</Tag>;
       }
       case "c":
+        cursor.at += n.text.length;
         return <code key={i}>{n.text}</code>;
       case "a":
-        return <ContentLink key={i} href={n.href} onOpenUrl={onOpenUrl}>{renderInlines(n.children, onOpenUrl)}</ContentLink>;
+        return <ContentLink key={i} href={n.href} onOpenUrl={onOpenUrl}>{renderInlines(n.children, onOpenUrl, cursor)}</ContentLink>;
       case "br":
+        // 与 `inlineText` 一致：换行算一个空格。
+        cursor.at += 1;
         return <br key={i} />;
       default:
         return null;

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { DigestSourceView } from "../bindings";
 import { useExposureTracker, type ExposureObserver } from "../lib/useExposureTracker";
 import { i18n, locale, useTranslation } from "../i18n";
+import { punctuate } from "./punctuate";
 
 const CARD_ID = "digest-source-card";
 const HIDE_DELAY_MS = 120;
@@ -149,8 +150,8 @@ export function DigestSourcePreviewProvider({ active = true, exposureActive = ac
               <span>{source.feed_title || i18n.t("source.unknownFeed", { ns: "digest" })}</span>
               {day ? <span>{day}</span> : null}
             </div>
-            <p className="digest-source-card-title">{source.title}</p>
-            {note ? <p className="digest-source-card-note">{note}</p> : source.summary ? <p className="digest-source-card-summary">{source.summary}</p> : null}
+            <p className="digest-source-card-title">{punctuate(source.title)}</p>
+            {note ? <p className="digest-source-card-note">{note}</p> : source.summary ? <p className="digest-source-card-summary">{punctuate(source.summary)}</p> : null}
           </div>,
           document.body,
         )}
@@ -225,7 +226,7 @@ function SourceRow({ source, onOpenArticle }: { source: DigestSourceView; onOpen
     <li ref={ref}>
       {source.number != null ? <span className="digest-source-index-no" aria-hidden>{source.number}</span> : null}
       <SourceButton source={source} onOpenArticle={onOpenArticle} className="digest-source-index-link">
-        <span className="digest-source-index-title">{source.title}</span>
+        <span className="digest-source-index-title">{punctuate(source.title)}</span>
         <span className="digest-source-index-feed">{source.feed_title || i18n.t("source.unknownFeed", { ns: "digest" })}{sourceStatusNote(source.status) ? ` · ${sourceStatusNote(source.status)}` : ""}</span>
       </SourceButton>
     </li>

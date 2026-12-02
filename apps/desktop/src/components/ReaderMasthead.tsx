@@ -6,6 +6,7 @@ import { readingMinutes } from "../lib/readingTime";
 import { SourceAvatar } from "./ArticleCard";
 import { RelativeTime } from "./RelativeTime";
 import { Icon } from "./Icon";
+import { punctuate } from "./punctuate";
 
 export function ReaderMasthead({ reader, article, title, originalTitle, titleTranslation, web = false, onSource, sourceOpen }: { reader: ReaderView; article?: ArticleView; title: string; originalTitle?: string; /** 原文视图下显示的标题译文（标题自动翻译）。 */ titleTranslation?: string; web?: boolean; onSource?: () => void; sourceOpen?: boolean }) {
   const { t } = useTranslation("reader");
@@ -20,8 +21,8 @@ export function ReaderMasthead({ reader, article, title, originalTitle, titleTra
   try { domain = new URL(reader.url).hostname; } catch { /* 没有原文地址时不造域名。 */ }
   return <>
     {source && !web ? onSource ? <button type="button" className="reader-source" aria-expanded={!!sourceOpen} onClick={onSource}>{badge}<Icon name="chevronRight" size={12} /></button> : <div className="reader-source">{badge}</div> : null}
-    <h1 className="reader-title">{title}</h1>
-    {originalTitle ? <p className="reader-original-title">{originalTitle}</p> : titleTranslation ? <p className="reader-original-title" title={t("autoTranslate.titleTranslation")}>{titleTranslation}</p> : null}
+    <h1 className="reader-title">{punctuate(title)}</h1>
+    {originalTitle ? <p className="reader-original-title">{punctuate(originalTitle)}</p> : titleTranslation ? <p className="reader-original-title" title={t("autoTranslate.titleTranslation")}>{punctuate(titleTranslation)}</p> : null}
     <div className="reader-meta-bar">
       {[
         published != null ? <RelativeTime key="time" ms={published} /> : parts[1] ? <span key="time">{parts[1]}</span> : null,

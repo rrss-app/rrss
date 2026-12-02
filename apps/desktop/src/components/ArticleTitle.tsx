@@ -1,6 +1,7 @@
 import type { ArticleView } from "../bindings";
 import { locale, useTranslation } from "../i18n";
 import { useDisplayTitle } from "../lib/titleTranslations";
+import { punctuate } from "./punctuate";
 
 type TitleRow = Pick<ArticleView, "id" | "title" | "title_lang" | "title_translation" | "body_translated">;
 
@@ -25,12 +26,12 @@ export function useArticleLabel(row: TitleRow) {
 export function ArticleTitle({ row }: { row: TitleRow }) {
   const { t } = useTranslation("focus");
   const shown = useDisplayTitle(row);
-  if (!shown.lang) return <>{row.title}</>;
+  if (!shown.lang) return <>{punctuate(row.title)}</>;
   const name = languageName(shown.lang);
   return <>
     <span className="title-lang" data-done={row.body_translated || undefined}
       title={t(row.body_translated ? "card.langTranslated" : "card.langOriginal", { lang: name })}>{shown.lang.toUpperCase()}</span>
     <span lang={shown.translated ? undefined : shown.lang}
-      title={shown.translated ? t("card.originalTitle", { title: row.title }) : undefined}>{shown.title}</span>
+      title={shown.translated ? t("card.originalTitle", { title: row.title }) : undefined}>{punctuate(shown.title)}</span>
   </>;
 }

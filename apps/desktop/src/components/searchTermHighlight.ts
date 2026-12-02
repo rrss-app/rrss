@@ -2,6 +2,7 @@ import { useEffect } from "react";
 
 const NAME = "rrss-search-term";
 const DOCUMENT = "[data-reader-document]";
+const BLOCK = "[data-block-id]";
 
 type HighlightRegistry = { set: (name: string, value: unknown) => void; delete: (name: string) => void };
 type HighlightCtor = new (...ranges: Range[]) => unknown;
@@ -19,18 +20,45 @@ export function normalizeSearchTerm(query: string): string {
   return term.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
-function rangesFor(root: Element, term: string): Range[] {
+/**
+ * 同一块里的文字节点连起来找：加粗、链接和西文标点的 `span` 会把一句话拆成几个节点，
+ * 命中词可以跨节点。不跨块，免得把上一段末尾和下一段开头接成命中。
+ */
+export function rangesFor(root: Element, term: string): Range[] {
   const ranges: Range[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.nodeValue ?? "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+  let nodes: Text[] = [];
+  let starts: number[] = [];
+  let text = "";
+  const locate = (pos: number, end: boolean): [Text, number] => {
+    let k = nodes.length - 1;
+    // 起点落在下一节点开头时取下一节点；终点落在节点末尾时留在本节点。
+    while (k > 0 && (end ? starts[k] >= pos : starts[k] > pos)) k -= 1;
+    return [nodes[k], pos - starts[k]];
+  };
+  const flush = () => {
     for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + term.length)) {
       const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + term.length);
+      range.setStart(...locate(at, false));
+      range.setEnd(...locate(at + term.length, true));
       ranges.push(range);
     }
+    nodes = [];
+    starts = [];
+    text = "";
+  };
+  let owner: Element | null | undefined;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const block = node.parentElement?.closest(BLOCK) ?? null;
+    if (block !== owner) {
+      flush();
+      owner = block;
+    }
+    nodes.push(node);
+    starts.push(text.length);
+    text += (node.nodeValue ?? "").replace(/[A-Z]/g, (c) => c.toLowerCase());
   }
+  flush();
   return ranges;
 }
 

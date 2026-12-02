@@ -7,6 +7,7 @@ import { formatReason, formatReasonNumber } from "../lib/reasons";
 import { Icon } from "./Icon";
 import { RelativeTime } from "./RelativeTime";
 import { ArticleTitle, useArticleLabel } from "./ArticleTitle";
+import { punctuate } from "./punctuate";
 import { ThumbIcon } from "./ThumbIcon";
 import { SpotCheckReveal, type SpotAction, type SpotReview } from "./SpotCheckReveal";
 import { DislikeRulesPanel, DislikeVeil, type DislikeAction, type DislikeState } from "./DislikeVeil";
@@ -61,7 +62,7 @@ export function ArticleCard({
   const body = (
       <div className="body" inert={!!dismissed} aria-hidden={dismissed ? true : undefined}>
         <h3><ArticleTitle row={row} /></h3>
-        {row.summary ? <p className="summary">{row.summary}</p> : null}
+        {row.summary ? <p className="summary">{punctuate(row.summary)}</p> : null}
         <div className="article-footer">
           <div className="meta">
             <SourceAvatar title={row.feed_title} iconHref={row.feed_icon_href} />

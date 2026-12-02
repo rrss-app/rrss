@@ -1,6 +1,7 @@
 import { useTranslation } from "../i18n";
 import type { ArticleView, ReaderView, RelatedArticleView } from "../lib/api";
 import { Icon } from "./Icon";
+import { punctuate } from "./punctuate";
 import { RelativeTime } from "./RelativeTime";
 import { ThumbIcon } from "./ThumbIcon";
 
@@ -14,7 +15,7 @@ function RelatedReading({ items, onOpen }: { items: RelatedArticleView[]; onOpen
     <ul className="reader-related-list">
       {items.map(item => <li key={item.article_id}>
         <button type="button" className="reader-related-row" data-read={item.read || undefined} onClick={() => onOpen(item)}>
-          <span className="reader-related-title">{item.title}</span>
+          <span className="reader-related-title">{punctuate(item.title)}</span>
           <span className="reader-related-meta">{item.feed_title}{item.published_at != null ? <> · <RelativeTime ms={item.published_at} /></> : null}</span>
           {item.read ? <span className="reader-related-tag">{t("ending.related.read")}</span> : null}
         </button>
