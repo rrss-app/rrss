@@ -4042,7 +4042,7 @@ dependencies = [
 
 [[package]]
 name = "rrss-ai"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "reqwest 0.12.28",
  "rrss-core",
@@ -4058,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "rrss-app"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4099,7 +4099,7 @@ dependencies = [
 
 [[package]]
 name = "rrss-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "directories",
@@ -4137,7 +4137,7 @@ dependencies = [
 
 [[package]]
 name = "rrss-desktop"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "gtk",
@@ -4165,7 +4165,7 @@ dependencies = [
 
 [[package]]
 name = "rrss-focus"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "rrss-core",
@@ -4179,7 +4179,7 @@ dependencies = [
 
 [[package]]
 name = "rrss-render"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "ammonia",
  "dom_query",

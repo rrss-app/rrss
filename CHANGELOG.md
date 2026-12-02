@@ -4,21 +4,22 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-02
+
 ### Added
 
 - Model connections have a "Concurrent requests" setting under Advanced (1–16, default 1). Raising it for a local model server lets article translation send several parts at once; cloud services and background tasks keep their current pace.
 
 ### Changed
 
-- Automatic translation now uses feed language hints and article text to identify languages more accurately and keep lists and the reader consistent, including short English titles, product names in Chinese feeds, and Japanese titles written only in kanji.
-
-- Model translation sends shorter parts by default (about 1,200 characters per request instead of 2,800), and the size can be changed in Settings → Translation when the model service is selected. Changing it does not discard existing translations.
-- Article translation now recovers when a part times out or comes back malformed: the part is split in half and retried, and later parts for the same model use the smaller size, instead of marking the whole part as failed. This mainly helps slower local models.
-- Model translation now handles very long paragraphs: a paragraph longer than the per-request size is translated a few sentences at a time and joined back with its links and formatting intact, and a paragraph that still times out or exceeds the model's context is split further. When a local model server reports that the input is longer than its context window, the part is split and retried instead of stopping the whole article.
-
-- A feed that returns HTTP 503 without a Retry-After header now fails on its own instead of pausing every feed on the same server. Previously one broken RSSHub route could hold back all other routes on that instance for one to four hours; 429 responses, and 503 responses that say when to retry, still pause the server.
-- Improved AI input selection and budgeting across article summaries, daily/weekly digests, and related coverage overviews: summary extraction now balances budgets across CJK and English text, retains bounded short code snippets and key table rows, avoids orphan headings and unnecessary re-segmentation, and skips read, disliked, hidden noisy, or link-only items in automatic background summaries; digests filter disliked and noisy sources, interleave feeds, include lead snippets for unsummarized articles, redistribute unused excerpt budget with publication timestamps, keep busy weekly digests and large related-coverage clusters bounded without duplicate-story collisions, narrow digest write conflict checks, and cache provider structured-output and temperature fallbacks to avoid repeated failed requests.
 - Clicking the source name above an article title now shows that source in the reader's article drawer instead of a separate panel with the latest three articles. The drawer lists all of the source's articles, loading more as you scroll, with its own All / Unread / Starred filter, and L switches back to the list you came from. In an article opened from the source, J / K, "Dislike and open the next article" and the position follow the source, and going back returns to the article you started from in one step.
+- Automatic translation now uses feed language hints and article text to identify languages more accurately and keep lists and the reader consistent, including short English titles, product names in Chinese feeds, and Japanese titles written only in kanji.
+- Model translation sends shorter parts by default (about 1,200 characters per request instead of 2,800), and the size can be changed in Settings → Translation when the model service is selected without discarding existing translations.
+- Model translation recovers more gracefully on long text and slower local models: parts that time out, exceed the model's context window, or come back malformed are split and retried instead of failing the whole article, and later parts for that model use the smaller size. Very long paragraphs are translated a few sentences at a time and joined back with links and formatting intact, and an individual paragraph missing or garbled in a batch is retried on its own once.
+- Article summaries select source text more cleanly: length budgets account for differences between CJK and English text, short code snippets and key table rows are kept within bounds, stray headings and unnecessary multi-part splits are avoided, and automatic background summaries skip articles that are already read, disliked, from hidden noisy feeds, or link-only.
+- Daily digests, weekly digests and related coverage overviews pick cleaner input: digests filter out disliked and noisy sources, interleave feeds, include lead excerpts for unsummarized articles, make better use of leftover excerpt space with publication times, and avoid unnecessary write conflicts; busy weekly digests and large related-coverage groups stay bounded without repeating the same story. Model connections also remember when a service does not support structured output or custom temperature, avoiding repeated failed requests.
+- A feed that returns HTTP 503 without a Retry-After header now fails on its own instead of pausing every feed on the same server. Previously one broken RSSHub route could hold back all other routes on that instance for one to four hours; 429 responses, and 503 responses that say when to retry, still pause the server.
+- The first launch after upgrading updates the library database. Version 0.5.1 and earlier cannot open the upgraded database.
 
 ### Fixed
 
