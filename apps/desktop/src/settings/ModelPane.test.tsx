@@ -1,7 +1,7 @@
 import { aiPageFixture, applyPoolChange, bindingsFixture, modelPoolFixture, poolEntryFixture, providerFixture, translatePageFixture } from "../test/fixtures/settings";
 import { act, StrictMode } from "react";
 import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { AiPage, ModelBindingsView, ModelPoolView, ProviderPreset, SaveAiSettingsArgs, SaveModelPoolArgs } from "../bindings";
 import { createApiStub, type ApiStub } from "../test/api";
 import { createReactHarness } from "../test/react";
@@ -28,7 +28,7 @@ let saves: SaveAiSettingsArgs[];
 let poolSaves: SaveModelPoolArgs[];
 let pool: ModelPoolView;
 
-function mountPane(props: { onAsk?: ReturnType<typeof vi.fn>; onEdit?: (s: SettingsEditState | null) => void } = {}) {
+function mountPane(props: { onAsk?: Mock; onEdit?: (s: SettingsEditState | null) => void } = {}) {
   return harness.mount(<QueryClientProvider client={client}><StrictMode>
     <ModelPane onAsk={props.onAsk ?? vi.fn()} onNavigate={vi.fn()} onEditStateChange={props.onEdit} />
   </StrictMode></QueryClientProvider>);

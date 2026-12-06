@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { raceWithTimeout } from "../../perf/timeout-race";
 import { installFakeClock, type TestClock } from "./clock";
