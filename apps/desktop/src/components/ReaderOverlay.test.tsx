@@ -1,7 +1,7 @@
 import { act, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReaderView } from "../lib/api";
-import { ReaderOverlay } from "./ReaderOverlay";
+import { ReaderOverlay, type ReaderPosition } from "./ReaderOverlay";
 import { readerView } from "../test/fixtures/reader";
 import { createReactHarness } from "../test/react";
 import { click } from "../test/fixtures/shell";
@@ -159,4 +159,69 @@ it.each([undefined, -1, 999])("falls back to the saved reading position for abse
   const { host } = harness.mount(<ReaderOverlay {...props} reader={view} anchor={blockId === undefined ? undefined : { blockId }} readingPosition={{ block: "5", offset: 120 }} />);
   expect(host.querySelector<HTMLElement>('[data-reader-document] > [data-block-id="5"]')!.getBoundingClientRect().top).toBe(120);
   expect(host.querySelector(".reader-block-highlight")).toBeNull();
+});
+it("keeps a partially visible top block steady across unrelated re-renders and only clamps when the block shrinks", () => {
+  const BODY_TOP = 48;
+  const gap = 20;
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(752);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains("drawer-body")) {
+      return { top: BODY_TOP, bottom: BODY_TOP + 752, left: 0, right: 640, width: 640, height: 752, x: 0, y: BODY_TOP, toJSON: () => ({}) };
+    }
+    const body = this.closest<HTMLElement>(".drawer-body");
+    if (this.dataset.blockId !== undefined && this.parentElement?.hasAttribute("data-reader-document")) {
+      const id = Number(this.dataset.blockId);
+      const blockHeight = this.querySelector(".block-tr") ? 260 : 130;
+      const summaryHeight = body?.querySelector(".reader-summary") ? 180 : 0;
+      const top = BODY_TOP + 300 + summaryHeight + id * (blockHeight + gap) - (body?.scrollTop ?? 0);
+      return { top, bottom: top + blockHeight, left: 0, right: 640, width: 640, height: blockHeight, x: 0, y: top, toJSON: () => ({}) };
+    }
+    return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) };
+  });
+  const base = readerView(1, { document: { v: 1, blocks: Array.from({ length: 12 }, (_, i) => ({ t: "p", inlines: [{ t: "t", text: `P${i}` }] })) } });
+  let saved: ReaderPosition | undefined;
+  let update = (_next: ReaderView, _mode?: "original" | "bilingual") => {};
+  function Screen({ initial }: { initial?: ReaderPosition }) {
+    const [state, setState] = useState<{ article: ReaderView; mode: "original" | "bilingual" }>({ article: base, mode: "original" });
+    update = (article, mode = state.mode) => act(() => setState({ article, mode }));
+    return <ReaderOverlay {...props} reader={state.article} translateMode={state.mode} readingPosition={initial} onReadingPosition={pos => { saved = pos; }} />;
+  }
+  const { host, unmount } = harness.mount(<Screen />);
+  const body = host.querySelector<HTMLElement>(".drawer-body")!;
+
+  for (const visible of [6, 12, 24, 31]) {
+    const scrollBefore = 300 + 3 * (130 + gap) + 130 - visible;
+    body.scrollTop = scrollBefore;
+    update({ ...base, starred: !base.starred });
+    expect(body.scrollTop).toBe(scrollBefore);
+  }
+
+  // 上方插入摘要区撑高 180px 时，仍保持该段原本露出的 8px，不额外往下推到 32px。
+  body.scrollTop = 300 + 3 * (130 + gap) + 130 - 8;
+  const topBeforeInsert = host.querySelector<HTMLElement>('[data-reader-document] > [data-block-id="3"]')!.getBoundingClientRect().top;
+  update({ ...base, summary: "added" });
+  expect(host.querySelector<HTMLElement>('[data-reader-document] > [data-block-id="3"]')!.getBoundingClientRect().top).toBe(topBeforeInsert);
+
+  // 双语（260px）切回原文（130px）使当前块变矮时，保底留出 32px，避免滑进下一段。
+  const bilingual = { ...base, translation_ready: true, translated_document: base.document };
+  update(bilingual, "bilingual");
+  body.scrollTop = 300 + 3 * (260 + gap) + 210; // 第 3 段双语下露出 50px（偏移 -210px）
+  update(bilingual, "original");
+  const shrunkBlock = host.querySelector<HTMLElement>('[data-reader-document] > [data-block-id="3"]')!;
+  expect(shrunkBlock.getBoundingClientRect().bottom - BODY_TOP).toBe(32);
+
+  // 同高度重开保留原微露位置；块变矮重开时保底留 32px。
+  body.scrollTop = 300 + 3 * (130 + gap) + 130 - 10;
+  const exactScroll = body.scrollTop;
+  unmount();
+  expect(saved).toEqual({ block: "3", offset: -120, height: 130 });
+
+  const sameHeightMount = harness.mount(<Screen initial={saved} />);
+  expect(sameHeightMount.host.querySelector<HTMLElement>(".drawer-body")!.scrollTop).toBe(exactScroll);
+  sameHeightMount.unmount();
+
+  const shrunkSaved: ReaderPosition = { block: "3", offset: -210, height: 260 };
+  const shrunkMount = harness.mount(<Screen initial={shrunkSaved} />);
+  expect(shrunkMount.host.querySelector<HTMLElement>('[data-reader-document] > [data-block-id="3"]')!.getBoundingClientRect().bottom - BODY_TOP).toBe(32);
+  shrunkMount.unmount();
 });

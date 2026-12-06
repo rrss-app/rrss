@@ -680,8 +680,8 @@ function BackToTop({ body }: { body: HTMLDivElement | null }) {
     title={t("top.title")} onClick={() => scrollReaderToTop(body)}><Icon name="arrowUp" />{t("menu.top")}</button>;
 }
 
-export type ReaderPosition = { block: string | null; offset: number };
-type Anchor = ReaderPosition | null;
+export type ReaderPosition = { block: string | null; offset: number; height?: number };
+type Snapshot = { block: string; top: number; bodyTop: number; height: number } | null;
 export type ReaderAnchor = { blockId: number; persist?: boolean };
 type PositionProps = { sourceHash: string; children: ReactNode; initial?: ReaderPosition; restorePosition?: boolean; anchor?: ReaderAnchor; onPosition?: (position: ReaderPosition) => void; onBody?: (body: HTMLDivElement | null) => void; onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void };
 const BLOCKS = "[data-reader-document] > [data-block-id]";
@@ -698,7 +698,7 @@ function firstVisible(body: HTMLElement): HTMLElement | undefined {
   return nodes[low];
 }
 /** 在 DOM 提交前记录可见块，提交后恢复；直接复用旧 scrollTop 会在插入译文时跳段。 */
-class ReadingPosition extends Component<PositionProps, Record<string, never>, Anchor> {
+class ReadingPosition extends Component<PositionProps, Record<string, never>, Snapshot> {
   private body = createRef<HTMLDivElement>();
   private frame: number | undefined;
   private highlightTimer: number | undefined;
@@ -721,7 +721,12 @@ class ReadingPosition extends Component<PositionProps, Record<string, never>, An
     const body = this.body.current;
     if (!body) return;
     const block = firstVisible(body);
-    this.props.onPosition?.(body.scrollTop < 8 || !block ? { block: null, offset: 0 } : { block: block.dataset.blockId!, offset: block.getBoundingClientRect().top - body.getBoundingClientRect().top });
+    if (body.scrollTop < 8 || !block) {
+      this.props.onPosition?.({ block: null, offset: 0 });
+      return;
+    }
+    const rect = block.getBoundingClientRect();
+    this.props.onPosition?.({ block: block.dataset.blockId!, offset: rect.top - body.getBoundingClientRect().top, height: rect.height });
   };
   private scrolled = () => {
     const body = this.body.current;
@@ -733,9 +738,11 @@ class ReadingPosition extends Component<PositionProps, Record<string, never>, An
     const block = position?.block && body?.querySelector<HTMLElement>(`${BLOCKS}[data-block-id="${position.block}"]`);
     if (!body || !block) return null;
     const rect = block.getBoundingClientRect();
-    // 重开默认原文可能比原来的双语块短，至少留一行在当前段，不能滑进下一段。
-    const offset = Math.max(position!.offset, -Math.max(0, rect.height - 32));
-    body.scrollTop += rect.top - body.getBoundingClientRect().top - offset;
+    // 重开默认原文可能比原来的双语块短，块变矮时至少留一行在当前段，不能滑进下一段。
+    const shrunk = position!.height === undefined || rect.height < position!.height - 0.5;
+    const offset = shrunk ? Math.max(position!.offset, -Math.max(0, rect.height - 32)) : position!.offset;
+    const delta = rect.top - body.getBoundingClientRect().top - offset;
+    if (Math.abs(delta) > 0.5) body.scrollTop += delta;
     this.expected = body.scrollTop;
     return block;
   };
@@ -786,13 +793,15 @@ class ReadingPosition extends Component<PositionProps, Record<string, never>, An
     this.remember();
     this.props.onBody?.(null);
   }
-  getSnapshotBeforeUpdate(previous: Readonly<PositionProps>): Anchor {
+  getSnapshotBeforeUpdate(previous: Readonly<PositionProps>): Snapshot {
     const body = this.body.current;
     if (!body || previous.sourceHash !== this.props.sourceHash || body.scrollTop < 8) return null;
     const block = firstVisible(body);
-    return block ? { block: block.dataset.blockId!, offset: block.getBoundingClientRect().top } : null;
+    if (!block) return null;
+    const rect = block.getBoundingClientRect();
+    return { block: block.dataset.blockId!, top: rect.top, bodyTop: body.getBoundingClientRect().top, height: rect.height };
   }
-  componentDidUpdate(previous: Readonly<PositionProps>, _state: Record<string, never>, anchor: Anchor) {
+  componentDidUpdate(previous: Readonly<PositionProps>, _state: Record<string, never>, snapshot: Snapshot) {
     const body = this.body.current;
     if (!body) return;
     if (previous.sourceHash !== this.props.sourceHash) { this.release(); body.scrollTop = 0; return; }
@@ -802,17 +811,24 @@ class ReadingPosition extends Component<PositionProps, Record<string, never>, An
     }
     this.keepHit();
     // 没有可锚定的正文块（空正文、摘要区、渲染出错）时不动滚动位置。
-    if (!anchor) return;
-    const block = body.querySelector<HTMLElement>(`${BLOCKS}[data-block-id="${anchor.block}"]`);
+    if (!snapshot) return;
+    const block = body.querySelector<HTMLElement>(`${BLOCKS}[data-block-id="${snapshot.block}"]`);
     if (block) {
       const rect = block.getBoundingClientRect();
-      const top = Math.max(anchor.offset, body.getBoundingClientRect().top - Math.max(0, rect.height - 32));
-      body.scrollTop += rect.top - top;
+      const bodyTop = body.getBoundingClientRect().top;
+      const keepTop = snapshot.top + rect.height > bodyTop + 4 ? snapshot.top : bodyTop + (snapshot.top - snapshot.bodyTop);
+      // 只有当前块自身变矮（如双语切回原文）才保底留一行，避免无关重绘把只露段尾的位置往下推。
+      const top = rect.height < snapshot.height - 0.5 ? Math.max(keepTop, bodyTop - Math.max(0, rect.height - 32)) : keepTop;
+      const delta = rect.top - top;
+      if (Math.abs(delta) > 0.5) body.scrollTop += delta;
     }
     // 重绘（插入译文、配图到达）已按可见块对准；用户还没滚动时，之后的变高改为守住这个块。
     if (this.target) {
       const held = firstVisible(body);
-      this.target = held ? { block: held.dataset.blockId!, offset: held.getBoundingClientRect().top - body.getBoundingClientRect().top } : null;
+      if (held) {
+        const heldRect = held.getBoundingClientRect();
+        this.target = { block: held.dataset.blockId!, offset: heldRect.top - body.getBoundingClientRect().top, height: heldRect.height };
+      } else this.target = null;
       this.expected = body.scrollTop;
     }
   }

@@ -5,6 +5,10 @@ import { createTranslationSession, type TranslationSessionView } from "./transla
 import { observeReaderViewport } from "./readerViewport";
 
 const EMPTY: TranslationSessionView = { data: null, autoBilingual: false, busy: false, disconnected: false, issue: false, failure: null, note: "" };
+function sameSessionView(a: TranslationSessionView, b: TranslationSessionView) {
+  return a.data === b.data && a.autoBilingual === b.autoBilingual && a.busy === b.busy
+    && a.disconnected === b.disconnected && a.issue === b.issue && a.failure === b.failure && a.note === b.note;
+}
 export function readerHasSelection() {
   const selection = window.getSelection();
   return !!selection && !selection.isCollapsed && !!selection.anchorNode?.parentElement?.closest(".drawer.reader [data-reader-document]");
@@ -33,7 +37,9 @@ export function useReaderTranslation(reader: ReaderView | null, ticket: ReaderTi
         switched = true;
         latest.current.onFirstBody();
       }
-      setView({ ticket, sourceHash: source.source_hash, value });
+      setView(prev => prev && prev.ticket === ticket && prev.sourceHash === source.source_hash && sameSessionView(prev.value, value)
+        ? prev
+        : { ticket, sourceHash: source.source_hash, value });
     };
     const changed = (value: TranslationSessionView) => {
       pending = value;
