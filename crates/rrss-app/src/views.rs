@@ -446,10 +446,14 @@ pub struct TitleTranslationView {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct TitleTranslations {
     pub titles: Vec<TitleTranslationView>,
-    // 这次没有发请求的原因：disabled（没开或源设为从不）、unconfigured、budget。有值时前端暂停请求。
+    // 没有发请求或中途停下的原因：disabled（没开或源设为从不）、unconfigured、budget、
+    // service（服务拒绝：认证、额度、限流、配置）。有值时前端暂停请求，没轮到的标题恢复后再登记。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub paused: Option<String>,
+    // 这次请求了但没翻出来的文章（超时、网络、输出不成形），前端稍后重试；没列出的未译文章是不再生效的。
+    #[serde(default)]
+    pub failed: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

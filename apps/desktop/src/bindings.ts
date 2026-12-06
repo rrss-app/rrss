@@ -100,7 +100,7 @@ feed_icon_href: string, url: string, summary: string, score: number, feedback: n
 export type AutoTranslateView = { lang: string, title: string | null, body: AutoBodyState, words: number, max_words: number, view: string, };
 export type AutoBodyState = "off" | "start" | "cached" | "too_long" | "budget" | "unconfigured";
 export type TitleTranslationView = { id: number, title: string, };
-export type TitleTranslations = { titles: Array<TitleTranslationView>, paused?: string, };
+export type TitleTranslations = { titles: Array<TitleTranslationView>, paused?: string, failed: Array<number>, };
 export type TranslationFailure = "timeout" | "network" | "invalid_output" | "authentication" | "quota" | "rate_limited" | "configuration" | "invalidated" | "storage" | "capacity" | "retry_unavailable";
 export type TranslationUnitState = "pending" | "inflight" | "done" | { "failed": TranslationFailure };
 export type TranslationPhase = "queued" | "running" | "completed" | "partial" | "failed" | "invalidated";

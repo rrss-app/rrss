@@ -279,7 +279,7 @@ pub(super) fn log_finished(
 
 /// 模型在多单元 JSON 数组里漏写闭合引号时，会把 `}, {` 吞进当前译文末尾（常伴随后续单元截断）。
 /// 仅在多单元窗且原文不含该片段时判定为损坏，不误伤正文里的代码或 JSON 示例。
-fn has_json_boundary_leak(source: &str, translated: &str) -> bool {
+pub(super) fn has_json_boundary_leak(source: &str, translated: &str) -> bool {
     let trimmed = translated.trim_end();
     let Some(before_brace) = trimmed.strip_suffix('{') else {
         return false;

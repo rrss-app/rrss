@@ -151,16 +151,14 @@ async fn feed_overrides_and_scope_decide_which_titles_count() {
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn model_backend_pauses_when_the_generation_budget_is_spent() {
-    let server = MockServer::start().await;
-    let (_dir, path) = setup(&server.uri());
-    let conn = db::open_at(&path).unwrap();
+/// 把翻译服务换成大模型，模型接口指向 `uri`。
+fn use_model(path: &Path, uri: &str) {
+    let conn = db::open_at(path).unwrap();
     let provider = ai_store::insert_provider(
         &conn,
         &ai_store::NewProvider {
             name: "Mock model".into(),
-            base_url: server.uri(),
+            base_url: uri.into(),
             api_key: Some("private-key".into()),
             protocol: "chat".into(),
         },
@@ -174,7 +172,46 @@ async fn model_backend_pauses_when_the_generation_budget_is_spent() {
     )
     .unwrap();
     translations::set_backend(&conn, "complete").unwrap();
+}
+
+/// 模型回复：多于一条时漏掉最后一条，只剩一条时正常翻。
+fn model_drops_last(request: &wiremock::Request) -> ResponseTemplate {
+    let body: serde_json::Value = request.body_json().unwrap();
+    let user = body["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    let (_, input) = user.split_once('\n').unwrap();
+    let mut units: Vec<TranslateUnit> = serde_json::from_str(input).unwrap();
+    if units.len() > 1 {
+        units.pop();
+    }
+    let units: Vec<_> = units
+        .into_iter()
+        .map(|u| json!({ "i": u.i, "t": format!("译{}", u.t.len()) }))
+        .collect();
+    ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{ "message": { "content": json!({ "units": units }).to_string() } }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+    }))
+}
+
+fn stored(path: &Path, ids: &[i64]) -> Vec<i64> {
+    let conn = db::open_at(path).unwrap();
+    let mut got: Vec<_> = translations::title_translations(&conn, ids, "zh")
+        .unwrap()
+        .into_keys()
+        .collect();
+    got.sort_unstable();
+    got
+}
+
+#[tokio::test]
+async fn model_backend_pauses_when_the_generation_budget_is_spent() {
+    let server = MockServer::start().await;
+    let (_dir, path) = setup(&server.uri());
+    use_model(&path, &server.uri());
     set(&path, translations::AUTO_TITLES_KEY, "1");
+    let conn = db::open_at(&path).unwrap();
     ai_store::set_daily_budget_tokens(&conn, 10).unwrap();
     ai_store::add_usage(&conn, &ai_store::local_day(), 10, 5).unwrap();
     let out = translate_titles(&path, &reqwest::Client::new(), vec![1])
@@ -185,24 +222,257 @@ async fn model_backend_pauses_when_the_generation_budget_is_spent() {
 }
 
 #[tokio::test]
-async fn failed_batches_store_nothing_and_report_the_failure_kind() {
+async fn model_answers_missing_a_title_keep_the_rest_and_ask_again_for_the_gap() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
+        .respond_with(model_drops_last)
+        .expect(2)
+        .mount(&server)
+        .await;
+    let (_dir, path) = setup(&server.uri());
+    use_model(&path, &server.uri());
+    set(&path, translations::AUTO_TITLES_KEY, "1");
+    let out = translate_titles(&path, &reqwest::Client::new(), vec![1, 2])
+        .await
+        .unwrap();
+    assert_eq!(out.titles.len(), 2);
+    assert!(out.failed.is_empty() && out.paused.is_none());
+    assert_eq!(stored(&path, &[1, 2]), vec![1, 2]);
+}
+
+#[tokio::test]
+async fn malformed_batches_split_until_each_title_succeeds_or_fails_alone() {
+    let server = MockServer::start().await;
+    // 整批回错条数；单独发时 1 号能翻，2 号仍回空。
+    Mock::given(method("POST"))
+        .and(body_string_contains("Quillstore"))
+        .and(body_string_contains("async"))
         .respond_with(libre(&["只有一条"]))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("Quillstore"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "translatedText": "存储引擎" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("async"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "translatedText": "" })))
+        .expect(1)
         .mount(&server)
         .await;
     let (_dir, path) = setup(&server.uri());
     set(&path, translations::AUTO_TITLES_KEY, "1");
-    let err = translate_titles(&path, &reqwest::Client::new(), vec![1, 2])
+    let out = translate_titles(&path, &reqwest::Client::new(), vec![1, 2])
         .await
-        .unwrap_err();
-    assert_eq!(err.kind, TranslationFailure::InvalidOutput);
-    let conn = db::open_at(&path).unwrap();
-    assert!(
-        translations::title_translations(&conn, &[1, 2], "zh")
-            .unwrap()
-            .is_empty()
+        .unwrap();
+    let got: Vec<_> = out
+        .titles
+        .iter()
+        .map(|t| (t.id, t.title.as_str()))
+        .collect();
+    assert_eq!(got, vec![(1, "存储引擎")]);
+    assert_eq!(out.failed, vec![2]);
+    assert!(out.paused.is_none());
+    assert_eq!(stored(&path, &[1, 2]), vec![1]);
+}
+
+#[tokio::test]
+async fn service_refusals_pause_and_network_errors_mark_titles_for_retry() {
+    for (status, paused, failed) in [
+        (401, Some(PAUSED_SERVICE), vec![]),
+        (429, Some(PAUSED_SERVICE), vec![]),
+        (502, None, vec![1, 2]),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(status))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (_dir, path) = setup(&server.uri());
+        set(&path, translations::AUTO_TITLES_KEY, "1");
+        let out = translate_titles(&path, &reqwest::Client::new(), vec![1, 2])
+            .await
+            .unwrap();
+        assert!(out.titles.is_empty(), "{status}");
+        assert_eq!(out.paused.as_deref(), paused, "{status}");
+        assert_eq!(out.failed, failed, "{status}");
+        assert!(stored(&path, &[1, 2]).is_empty(), "{status}");
+    }
+}
+
+#[tokio::test]
+async fn overlong_model_title_is_not_cached_and_recovers_on_retry() {
+    let server = MockServer::start().await;
+    let overlong = "x".repeat(MAX_TITLE_CHARS + 50);
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{ "message": { "content": json!({ "units": [{ "i": 0, "t": overlong }] }).to_string() } }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+        })))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{ "message": { "content": json!({ "units": [{ "i": 0, "t": "Quillstore 重写存储引擎" }] }).to_string() } }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (_dir, path) = setup(&server.uri());
+    use_model(&path, &server.uri());
+    set(&path, translations::AUTO_TITLES_KEY, "1");
+    let client = reqwest::Client::new();
+    let first = translate_titles(&path, &client, vec![1]).await.unwrap();
+    assert!(first.titles.is_empty());
+    assert_eq!(first.failed, vec![1]);
+    assert!(first.paused.is_none());
+
+    let second = translate_titles(&path, &client, vec![1]).await.unwrap();
+    assert_eq!(second.titles.len(), 1);
+    assert_eq!(second.titles[0].title, "Quillstore 重写存储引擎");
+    assert!(second.failed.is_empty() && second.paused.is_none());
+}
+
+#[tokio::test]
+async fn duplicate_unit_ids_and_json_boundary_leaks_are_rejected_and_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: serde_json::Value = request.body_json().unwrap();
+            let user = body["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap();
+            let (_, input) = user.split_once('\n').unwrap();
+            let units: Vec<TranslateUnit> = serde_json::from_str(input).unwrap();
+            let out = if units.len() > 1 {
+                json!([
+                    { "i": 0, "t": "重复甲" },
+                    { "i": 0, "t": "重复乙" },
+                    { "i": 1, "t": "截断残片 }, {" }
+                ])
+            } else if units[0].t.contains("Quillstore") {
+                json!([{ "i": 0, "t": "存储引擎" }])
+            } else {
+                json!([{ "i": 0, "t": "异步特性" }])
+            };
+            ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{ "message": { "content": json!({ "units": out }).to_string() } }],
+                "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+            }))
+        })
+        .expect(3)
+        .mount(&server)
+        .await;
+    let (_dir, path) = setup(&server.uri());
+    use_model(&path, &server.uri());
+    set(&path, translations::AUTO_TITLES_KEY, "1");
+    let out = translate_titles(&path, &reqwest::Client::new(), vec![1, 2])
+        .await
+        .unwrap();
+    let got: Vec<(i64, &str)> = out
+        .titles
+        .iter()
+        .map(|t| (t.id, t.title.as_str()))
+        .collect();
+    assert_eq!(got, vec![(1, "存储引擎"), (2, "异步特性")]);
+    assert!(out.failed.is_empty() && out.paused.is_none());
+}
+
+#[tokio::test]
+async fn timed_out_window_splits_before_batch_deadline_expires() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("Quillstore"))
+        .and(body_string_contains("async"))
+        .respond_with(libre(&["慢甲", "慢乙"]).set_delay(Duration::from_millis(300)))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("Quillstore"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "translatedText": "存储引擎" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("async"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "translatedText": "异步特性" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (_dir, path) = setup(&server.uri());
+    set(&path, translations::AUTO_TITLES_KEY, "1");
+    let config = Config::read(&db::open_at(&path).unwrap()).unwrap();
+    let items = vec![
+        (1, "Quillstore rewrites its storage engine".into()),
+        (2, "Why async traits took five years".into()),
+    ];
+    let run = run_windows_with_timeouts(
+        &config,
+        &path,
+        &reqwest::Client::new(),
+        &items,
+        Duration::from_millis(80),
+        Duration::from_secs(2),
+    )
+    .await;
+    assert_eq!(
+        run.titles,
+        vec![(1, "存储引擎".into()), (2, "异步特性".into())]
     );
+    assert!(run.failed.is_empty() && run.paused.is_none());
+}
+
+#[tokio::test]
+async fn mid_batch_budget_exhaustion_keeps_completed_windows_and_clears_failed() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{ "message": { "content": json!({ "units": [{ "i": 0, "t": "第一窗译文" }] }).to_string() } }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (_dir, path) = setup(&server.uri());
+    use_model(&path, &server.uri());
+    set(&path, translations::AUTO_TITLES_KEY, "1");
+    set(&path, translations::WINDOW_CHARS_KEY, "200");
+    let conn = db::open_at(&path).unwrap();
+    let long_a = format!("Quillstore {}", "storage ".repeat(20));
+    let long_b = format!("Why async {}", "traits ".repeat(20));
+    conn.execute("UPDATE articles SET title=?1 WHERE id=1", [&long_a])
+        .unwrap();
+    conn.execute("UPDATE articles SET title=?1 WHERE id=2", [&long_b])
+        .unwrap();
+    ai_store::set_daily_budget_tokens(&conn, 15).unwrap();
+    let out = translate_titles(&path, &reqwest::Client::new(), vec![1, 2])
+        .await
+        .unwrap();
+    let got: Vec<(i64, &str)> = out
+        .titles
+        .iter()
+        .map(|t| (t.id, t.title.as_str()))
+        .collect();
+    assert_eq!(got, vec![(1, "第一窗译文")]);
+    assert_eq!(out.paused.as_deref(), Some(PAUSED_BUDGET));
+    assert!(out.failed.is_empty());
+    assert_eq!(stored(&path, &[1, 2]), vec![1]);
 }
 
 #[test]
