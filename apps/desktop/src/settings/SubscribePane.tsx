@@ -1,7 +1,6 @@
 import { feedAlert, findFeed, feedHealthKind, feedHealthLabel, feedHealthDetail, formatFeedError, formatRefreshTime } from "../features/feeds";
 import { useEffect, useRef, useState } from "react";
-import { api, type AddFeedNotice, type FeedTree, type FeedView, type FolderView } from "../lib/api";
-import { formatError } from "../lib/errors";
+import { api, type FeedTree, type FeedView, type FolderView } from "../lib/api";
 import { formatNotice } from "../lib/notice";
 import { Icon } from "../components/Icon";
 import { SourceAvatar } from "../components/ArticleCard";
@@ -48,15 +47,12 @@ function refreshLine(feed: FeedView, rescheduled: boolean, now = Date.now()): st
     : t("refreshTimes", { last: formatRefreshTime(last, now), next: formatRefreshTime(next, now) });
 }
 
-/** 添加订阅后的抓取安排；延期或未安排时带上原因。 */
-function addFeedNotice(notice: AddFeedNotice): string {
-  const reason = notice.code === "deferred" || notice.code === "not_scheduled" ? formatError(notice.params.error) : "";
-  return i18n.t(`subscribe.add.notice.${notice.code}`, { ns: "settingsContent", reason });
-}
-export function SubscribePane({ onAsk, onChanged, onEditStateChange }: {
+export function SubscribePane({ onAsk, onChanged, onEditStateChange, onAddFeed }: {
   onAsk: Ask;
   onChanged?: (tree?: FeedTree) => void;
   onEditStateChange?: (state: SettingsEditState | null) => void;
+  /** 打开添加订阅弹层（源发现）；地址框里已有的地址带过去直接查找。 */
+  onAddFeed?: (url: string) => void;
 }) {
   const { t } = useTranslation("settingsContent");
   const { report } = useMergedEditState(onEditStateChange);
@@ -86,17 +82,19 @@ export function SubscribePane({ onAsk, onChanged, onEditStateChange }: {
           <p className="hint">{t("subscribe.add.hint")}</p>
         </div>
         <div className="settings-section-body">
-          <div className="row subscribe-input-row">
+          {/* 入口：地址交给添加订阅弹层的源发现，订阅本身在弹层里完成。 */}
+          <form className="row subscribe-input-row" onSubmit={(event) => {
+            event.preventDefault();
+            onAddFeed?.(s.url.trim());
+            s.setUrl("");
+          }}>
             <div className="search-field">
               <Icon name="rss" size={14} />
-              <input id="subscribe-url" aria-label={t("subscribe.add.urlAria")} type="url" value={s.url} onChange={(e) => s.setUrl(e.target.value)}
+              <input id="subscribe-url" aria-label={t("subscribe.add.urlAria")} type="text" inputMode="url" value={s.url} onChange={(e) => s.setUrl(e.target.value)}
                 placeholder={t("subscribe.add.urlPlaceholder")} />
             </div>
-            <button type="button" className="btn primary" disabled={!s.url.trim()} onClick={() => {
-              if (!s.url.trim()) return;
-              void s.run(t("subscribe.action.add"), async () => ({ message: t("subscribe.add.success", { message: addFeedNotice((await api.addFeed(s.url.trim())).notice) }) }), () => s.setUrl(""));
-            }}>{t("subscribe.add.button")}</button>
-          </div>
+            <button type="submit" className="btn primary" disabled={!onAddFeed}>{t("subscribe.add.button")}</button>
+          </form>
           <p className="hint">{t("subscribe.add.formats")}</p>
         </div>
       </section>

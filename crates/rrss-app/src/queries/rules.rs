@@ -79,6 +79,7 @@ pub fn rules_page(conn: &Connection, filter_key: &str) -> rrss_core::Result<Rule
             rule_count: s.pack.rules.len() as i64,
             enabled_count: s.enabled_count,
             installed: s.installed,
+            polarity: s.pack.polarity_default.as_str().to_string(),
         })
         .collect();
     let folders: Vec<ScopeOption> = feeds::list_folders(conn)

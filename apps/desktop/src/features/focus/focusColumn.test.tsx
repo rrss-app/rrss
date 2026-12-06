@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { FocusScreen } from "./FocusScreen";
 import { createFocusSession } from "./focusSession";
@@ -58,8 +60,10 @@ it("sends scope and focus_column exposure for a column session, and omits scope 
     active: true, shortcuts: true, onOpen: vi.fn(), onCite: vi.fn(), onRate: vi.fn(), ratings: createArticleWriteOrder(),
     onOpenDigest: vi.fn(), onOpenSearch: vi.fn(), onOpenFeed: vi.fn(), notify,
   };
-  harness.mount(<FocusScreen session={main} {...screen} />);
-  harness.mount(<FocusScreen session={column} {...screen} surface="focus_column" column={{ scope: "folder:2", name: "English" }} />);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const withQueries = (node: ReactNode) => <QueryClientProvider client={client}>{node}</QueryClientProvider>;
+  harness.mount(withQueries(<FocusScreen session={main} {...screen} />));
+  harness.mount(withQueries(<FocusScreen session={column} {...screen} surface="focus_column" column={{ scope: "folder:2", name: "English" }} />));
   expect(surfaces.seen).toContain("focus");
   expect(surfaces.seen).toContain("focus_column");
   expect(surfaces.seen.filter((surface) => surface !== "focus" && surface !== "focus_column")).toEqual([]);

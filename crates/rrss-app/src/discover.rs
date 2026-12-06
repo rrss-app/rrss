@@ -87,7 +87,7 @@ impl Runtime {
 }
 
 async fn discover(network: &NetworkClients, db_path: &Path, input: &str) -> Result<Outcome, Error> {
-    let input = normalize_feed_url(input).map_err(|_| Error::PageUnavailable)?;
+    let input = normalize_input(input)?;
     let (subscribed, rsshub) = crate::jobs::spawn_db(db_path.to_path_buf(), |conn| {
         let mut statement = conn.prepare("SELECT url FROM feeds")?;
         let urls = statement
@@ -237,6 +237,24 @@ fn candidate(url: &Url, body: &[u8], subscribed: &HashSet<String>) -> Option<Dis
             .map(|entry| entry.title)
             .collect(),
     })
+}
+
+fn normalize_input(raw: &str) -> Result<String, Error> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::PageUnavailable);
+    }
+    if trimmed.contains("://") {
+        return normalize_feed_url(trimmed).map_err(|_| Error::PageUnavailable);
+    }
+    let authority = trimmed.split(['/', '?', '#']).next().unwrap_or("");
+    if let Some((_, after_colon)) = authority.split_once(':')
+        && (after_colon.is_empty() || !after_colon.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(Error::PageUnavailable);
+    }
+    let with_scheme = format!("https://{trimmed}");
+    normalize_feed_url(&with_scheme).map_err(|_| Error::PageUnavailable)
 }
 
 fn redirect_allowed(from: &Url, to: &Url) -> bool {

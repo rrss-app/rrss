@@ -307,5 +307,77 @@
     "reach_other": "{{count}} others in 30 days · you read {{read}}",
     "risky_one": "{{count}} more that may hide things you read",
     "risky_other": "{{count}} more that may hide things you read"
+  },
+  "onboarding": {
+    "saveFailed": "Couldn’t save this setting",
+    "welcome": {
+      "eyebrow": "No subscriptions yet",
+      "title": "Add a few sites you read, and your focus starts here",
+      "sub": "Paste a site’s home page, a blog or any article link, and RRSS finds the feeds you can subscribe to. Each day’s focus is picked from the sites you follow."
+    },
+    "checklist": {
+      "title": "Getting started",
+      "progress": "{{done}} / {{total}} · all can wait",
+      "allDone": "All done",
+      "collapse": "Collapse",
+      "hide": "Don’t show again",
+      "hidden": "Getting started is hidden. You can bring it back from About.",
+      "separator": ", ",
+      "doneLabel": "Done",
+      "todoLabel": "Not done",
+      "feeds": {
+        "title": "Add subscriptions",
+        "todo": "Focus, rules and digests all need articles first. New feeds are fetched right away.",
+        "done_one": "Following {{count}} feed",
+        "done_other": "Following {{count}} feeds",
+        "action": "Add above"
+      },
+      "presets": {
+        "title": "Turn on rule presets",
+        "todo": "Ready-made rules that need no model: ads, clickbait and the like move out of focus, and “Developer focus” brings related articles forward.",
+        "done": "On: {{names}}",
+        "action": "Choose",
+        "adjust": "Adjust",
+        "collapse": "Collapse",
+        "dislike": "See less",
+        "like": "See more",
+        "note": "Edit the rules or remove a whole preset in Settings → Rules.",
+        "failed": "Couldn’t change this preset"
+      },
+      "model": {
+        "title": "Connect a model",
+        "todo": "Optional. Used for summaries, digests, translation and chat; focus, rules and search work without one.",
+        "done": "A model service is connected",
+        "action": "Connect",
+        "manage": "Manage"
+      }
+    },
+    "banner": {
+      "title": "Getting started {{done}} / {{total}}",
+      "left": "You can still: {{items}}",
+      "expand": "Show",
+      "hide": "Don’t show getting started again",
+      "hideTitle": "Don’t show again (reopen it from About)"
+    },
+    "firstFetch": {
+      "title": "Fetching for the first time",
+      "progress": "{{done}} / {{total}} feeds · articles appear as they arrive"
+    },
+    "firstTip": {
+      "text": "Focus adjusts to how you read: opening, starring, liking and disliking all count. Each card says why it’s placed there.",
+      "ok": "Got it"
+    },
+    "about": {
+      "title": "Getting started",
+      "hidden": "Hidden. Put it back on the focus page to finish the remaining steps.",
+      "shown": "Showing on the focus page.",
+      "allDone": "All three steps are done.",
+      "show": "Show getting started"
+    },
+    "language": {
+      "line": "Interface language: {{language}}",
+      "follow": "{{language}} (system)",
+      "change": "Change"
+    }
   }
 }

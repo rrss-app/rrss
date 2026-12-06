@@ -204,5 +204,93 @@
       "other": "The feed returned {{status}}"
     }
   },
-  "manualFeed": "Saved pages"
+  "manualFeed": "Saved pages",
+  "addFeed": {
+    "title": "Add subscription",
+    "close": "Close",
+    "urlAria": "Website or feed address",
+    "urlPlaceholder": "Website, blog or feed address",
+    "find": "Find feeds",
+    "privacy": "Finding only visits the site you enter and the feed addresses it declares.",
+    "searching": "Looking at <b>{{host}}</b>",
+    "cancel": "Cancel",
+    "cancelled": "Search cancelled.",
+    "subscribe": "Subscribe",
+    "subscribeMany": "Subscribe to {{count}}",
+    "found": {
+      "direct": "This address is a feed",
+      "directHint": "Subscribe to confirm",
+      "count_one": "Found {{count}} feed on <b>{{host}}</b>",
+      "count_other": "Found {{count}} feeds on <b>{{host}}</b>",
+      "firstHint": "The first one is usually the whole site",
+      "listAria": "Feeds found",
+      "updated": "updated {{time}}",
+      "entries_one": "{{count}} recent item",
+      "entries_other": "{{count}} recent items",
+      "subscribed": "Subscribed",
+      "allSubscribed": "You’re already subscribed to all of these."
+    },
+    "folder": {
+      "label": "Put in",
+      "aria": "Put in folder",
+      "none": "No folder",
+      "new": "New folder…",
+      "nameAria": "New folder name",
+      "namePlaceholder": "Folder name",
+      "defaultName": "New folder"
+    },
+    "outcome": {
+      "retry": "Retry",
+      "networkSettings": "Network settings",
+      "openInBrowser": "Open in browser",
+      "rsshubDocs": "Open RSSHub route docs",
+      "page_unavailable": {
+        "title": "Couldn’t open the page",
+        "body": "Check the address and your connection. If you need a proxy, set it up in the network section of Settings → Advanced."
+      },
+      "site_protection": {
+        "title": "The site blocked the visit",
+        "body": "This site uses access protection (such as a human check), and RRSS doesn’t bypass it. Open it in your browser, find the RSS link and paste it here."
+      },
+      "no_feed": {
+        "title": "No feed found",
+        "body": "The page doesn’t declare a feed, and the common paths (/feed, /rss, /atom.xml…) don’t have one either. Look for an RSS icon or a “Subscribe” link on the site and paste its address here; sites without a feed can be followed through a bridge such as RSSHub."
+      },
+      "rsshub_available": {
+        "title": "This site has no public feed",
+        "body": "Your RSSHub instance may be able to make one. RRSS doesn’t guess routes: find the matching route in the RSSHub docs and paste the generated address above."
+      },
+      "failed": {
+        "title": "The search didn’t finish"
+      }
+    },
+    "done": {
+      "fetching": "Subscribed to “{{title}}”; fetching for the first time",
+      "fetchingMany": "Subscribed to {{count}} feeds, including “{{title}}”; fetching for the first time",
+      "offline": "Subscribed to “{{title}}”; you’re offline, so fetching starts once you’re back online",
+      "offlineMany": "Subscribed to {{count}} feeds, including “{{title}}”; you’re offline, so fetching starts once you’re back online",
+      "deferred": "Subscribed to “{{title}}”, {{reason}}",
+      "deferredMany": "Subscribed to {{count}} feeds, including “{{title}}”, {{reason}}",
+      "not_scheduled": "Subscribed to “{{title}}”, but fetching isn’t scheduled: {{reason}}",
+      "not_scheduledMany": "Subscribed to {{count}} feeds, including “{{title}}”, but fetching isn’t scheduled: {{reason}}"
+    },
+    "failed": {
+      "title_one": "{{count}} feed wasn’t subscribed:",
+      "title_other": "{{count}} feeds weren’t subscribed:",
+      "folder": "Subscribed, but couldn’t put it in the folder: {{reason}}"
+    },
+    "opml": {
+      "lead": "Moving from another reader?",
+      "import": "Import an OPML file",
+      "folders_one": " and {{count}} folder",
+      "folders_other": " and {{count}} folders",
+      "done_one": "Imported {{count}} feed{{foldersPart}}; fetching for the first time",
+      "done_other": "Imported {{count}} feeds{{foldersPart}}; fetching for the first time",
+      "doneSkipped_one": "Imported {{count}} feed{{foldersPart}}, skipped {{skipped}} you already follow; fetching for the first time",
+      "doneSkipped_other": "Imported {{count}} feeds{{foldersPart}}, skipped {{skipped}} you already follow; fetching for the first time",
+      "nothing": "Nothing new to import: you already follow all {{skipped}} addresses",
+      "empty": "No feeds found in this OPML file",
+      "failed": "Couldn’t import the OPML file: {{reason}}"
+    }
+  }
 }

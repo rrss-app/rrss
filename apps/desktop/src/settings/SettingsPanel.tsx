@@ -34,6 +34,14 @@ export type Navigate = (tab: SettingsTabId, anchor?: string) => void;
 type SettingsPanelProps = {
   siteRuleSeed?: import("./SiteRuleDialog").SiteRuleSeed;
   onSiteRuleSeedUsed?: () => void;
+  /** 起步清单「连接模型」：切到模型页后直接打开「添加连接」。 */
+  connectSeed?: boolean;
+  onConnectSeedUsed?: () => void;
+  /** 从外部直达某个分组（如源发现的「网络设置」）：切到目标页后滚到对应锚点。 */
+  anchorSeed?: string;
+  onAnchorSeedUsed?: () => void;
+  /** 订阅页的地址框与按钮：打开添加订阅弹层，已填的地址带过去直接查找。 */
+  onAddFeed?: (url: string) => void;
   navigationHead?: ReactNode;
   navigationFoot?: ReactNode;
   tab: SettingsTabId;
@@ -56,7 +64,7 @@ type SettingsTab = {
 
 const TABS: ReadonlyArray<SettingsTab> = [
   { id: "subscribe", icon: "rss",
-    render: (p) => <SubscribePane onAsk={p.onAsk} onChanged={p.onChanged} onEditStateChange={p.onEditStateChange} /> },
+    render: (p) => <SubscribePane onAsk={p.onAsk} onChanged={p.onChanged} onEditStateChange={p.onEditStateChange} onAddFeed={p.onAddFeed} /> },
   { id: "web", icon: "external",
     render: p => <WebReadingPane onAsk={p.onAsk} onEditStateChange={p.onEditStateChange} siteRuleSeed={p.siteRuleSeed} onSiteRuleSeedUsed={p.onSiteRuleSeedUsed} /> },
   { id: "rules", icon: "filter",
@@ -65,7 +73,7 @@ const TABS: ReadonlyArray<SettingsTab> = [
     render: (p) => <MemoryPane ranking={p.ranking} onRanking={p.onRanking} onAsk={p.onAsk} onOpenArticle={p.onOpenArticle}
       onChanged={p.onChanged} onEditStateChange={p.onEditStateChange} /> },
   { id: "model", icon: "cpu",
-    render: (p) => <ModelPane onAsk={p.onAsk} onNavigate={p.onTab} onEditStateChange={p.onEditStateChange} /> },
+    render: (p) => <ModelPane onAsk={p.onAsk} onNavigate={p.onTab} onEditStateChange={p.onEditStateChange} connectSeed={p.connectSeed} onConnectSeedUsed={p.onConnectSeedUsed} /> },
   { id: "assistant", icon: "chat",
     render: (p) => <AssistantPane onAsk={p.onAsk} onNavigate={p.onTab} onEditStateChange={p.onEditStateChange} /> },
   { id: "translate", icon: "translate",
@@ -92,6 +100,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
   };
   const body = useRef<HTMLDivElement>(null);
   const anchor = useRef<string | null>(null);
+  const { anchorSeed, onAnchorSeedUsed } = props;
+  const anchorSeedRef = useRef(anchorSeed);
+  anchorSeedRef.current = anchorSeed;
   // 离开守卫可能拦下切换，锚点只在真正切到目标页时使用。
   const goto: Navigate = (next, target) => { anchor.current = target ? `${next}:${target}` : null; onTab(next); };
   useEffect(() => {
@@ -99,8 +110,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
     anchor.current = null;
     const node = target === tab && id ? document.getElementById(id) : null;
     if (node) node.scrollIntoView({ block: "start" });
-    else if (body.current) body.current.scrollTop = 0;
+    else if (!anchorSeedRef.current && body.current) body.current.scrollTop = 0;
   }, [tab]);
+  useEffect(() => {
+    if (!anchorSeed) return;
+    const node = document.getElementById(anchorSeed);
+    if (!node) return;
+    node.scrollIntoView({ block: "start" });
+    onAnchorSeedUsed?.();
+  }, [tab, anchorSeed, onAnchorSeedUsed]);
   const current = TABS.find((item) => item.id === tab) ?? TABS[0];
   const client = useQueryClient();
   // 占用统计要扫库，不进启动预载；指到「存储」时就开始统计，点进去多半已经有结果，首屏不闪。

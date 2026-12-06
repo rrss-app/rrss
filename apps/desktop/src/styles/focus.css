@@ -552,3 +552,96 @@ button.article-source:focus-visible { outline: 2px solid var(--accent); outline-
 .hidden-list-actions { display: flex; gap: 4px; }
 .hidden-list-released { color: var(--accent); }
 .hidden-list-row[data-released] > .hidden-list-main > strong { color: var(--text-muted); }
+
+/* ---------- 初次使用：空库版面、起步清单与刊头横幅 ---------- */
+.focus-welcome { width: var(--focus-column); margin-inline: auto; padding-bottom: var(--space-6); }
+.focus-welcome .link-btn { padding: 0; text-decoration: none; white-space: nowrap; }
+.focus-welcome .link-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+.focus-welcome-intro { display: flex; flex-direction: column; gap: 20px; padding: var(--space-6) 0 var(--space-2); }
+.focus-welcome-copy { display: flex; flex-direction: column; gap: var(--space-2); }
+.focus-welcome-eyebrow { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.14em; color: var(--text-muted); }
+.focus-welcome-copy h2 { margin: 0; max-width: 24em; font: 600 25px/1.4 var(--font-read); color: var(--ink); text-wrap: balance; }
+.focus-welcome-sub { margin: 0; max-width: 36em; font-size: 14px; line-height: 1.75; color: var(--text-2); }
+.focus-welcome-foot { margin-top: 28px; }
+.focus-welcome-lang { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--text-faint); }
+.focus-welcome-lang .link-btn { padding: 0; text-decoration: none; }
+.focus-welcome-lang .link-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+@container (max-width: 640px) {
+  .focus-welcome-copy h2 { font-size: 21px; }
+  .add-feed[data-variant="page"] .add-feed-finder > .btn { padding: 0 var(--space-4); }
+}
+
+.setup-checklist { margin-top: 36px; }
+.setup-checklist[data-variant="inline"] { margin-top: 0; padding-top: var(--space-4); }
+.setup-checklist .link-btn { padding: 0; text-decoration: none; white-space: nowrap; }
+.setup-checklist .link-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+.setup-checklist .link-btn.quiet { color: var(--text-muted); font-size: 12px; }
+.setup-checklist .link-btn.quiet:hover { color: var(--accent); }
+.setup-checklist-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--border-strong); }
+.setup-checklist-head h3 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.14em; color: var(--text-muted); }
+.setup-checklist-state { font-size: 12px; color: var(--text-faint); }
+.setup-checklist-spacer { flex: 1; }
+.setup-checklist-list { list-style: none; margin: 0; padding: 0; }
+.setup-item {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 14px; align-items: start;
+  padding: 14px 0; border-bottom: 1px solid var(--border);
+}
+.setup-item > strong { font-size: 14px; font-weight: 600; }
+.setup-item[data-done] > strong { color: var(--text-2); font-weight: 500; }
+.setup-item-detail { grid-column: 2; font-size: 12.5px; line-height: 1.65; color: var(--text-muted); }
+.setup-item-action { grid-column: 3; grid-row: 1 / span 2; align-self: center; font-size: 13px; }
+.setup-item-more { grid-column: 2 / -1; margin-top: var(--space-2); }
+.setup-mark {
+  display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px;
+  border: 1.5px solid var(--border-strong); border-radius: 50%; color: transparent;
+}
+.setup-mark > .icon { color: inherit; }
+.setup-item[data-done] .setup-mark { border-color: var(--focus); background: var(--focus); color: var(--surface); }
+.setup-presets-group h4 { margin: 10px 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.12em; color: var(--text-faint); }
+.setup-preset { display: flex; align-items: center; gap: var(--space-3); padding: 7px 0; }
+.setup-preset-label { flex: 1; min-width: 0; }
+.setup-preset-label b { display: block; font-weight: 500; }
+.setup-preset-label small { display: block; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.setup-preset .switch {
+  position: relative; flex: none; width: 36px; height: 20px; padding: 0;
+  border: 0; border-radius: var(--radius-pill); background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition: background-color var(--motion) var(--ease), box-shadow var(--motion) var(--ease);
+}
+.setup-preset .switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface-3); box-shadow: var(--lift);
+  transition: transform var(--motion) var(--ease), background-color var(--motion) var(--ease);
+}
+.setup-preset .switch[aria-checked="true"] { background: var(--ink); box-shadow: none; }
+.setup-preset .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-ink); box-shadow: none; }
+.setup-preset .switch:disabled { opacity: 0.55; cursor: default; }
+.setup-fine { margin: 6px 0 0; font-size: 12px; color: var(--text-faint); }
+
+/* 首次抓取进度：底边一条进度线。收起的起步清单与第一次的提示沿用导语与横幅的写法。 */
+.focus-first-fetch { position: relative; overflow: hidden; }
+.focus-first-fetch .focus-lede-icon > .icon { color: var(--accent); }
+.focus-first-fetch-progress { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); transition: width 0.4s var(--ease); }
+.focus-first-fetch-progress[data-indeterminate] { width: 28%; animation: focus-first-fetch-sweep 1.8s var(--ease) infinite; }
+@keyframes focus-first-fetch-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(420%); }
+}
+.focus-setup-banner .focus-lede-cta { padding: 0; border: 0; background: transparent; box-shadow: none; cursor: pointer; }
+.focus-setup-banner .focus-lede-cta:hover { text-decoration: underline; text-underline-offset: 4px; background: transparent; }
+.focus-lede-close {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted); box-shadow: none;
+}
+.focus-lede-close:hover { background: var(--tint-hover); color: var(--text); }
+.focus-first-tip { flex-wrap: wrap; margin-top: var(--space-2); padding-right: 0; }
+.focus-first-tip > .icon { color: var(--accent); }
+.focus-first-tip > span { flex: 1 1 240px; min-width: 0; }
+.focus-first-tip .link-btn { padding: 0; text-decoration: none; }
+.focus-first-tip .link-btn:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
+.focus-first-skeleton { width: var(--focus-column); margin-inline: auto; }
+@container (max-width: 640px) { .focus-lede-text > span { display: block; margin-left: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .focus-first-fetch-progress { transition: none; }
+  .focus-first-fetch-progress[data-indeterminate] { animation: none; width: 24%; }
+}

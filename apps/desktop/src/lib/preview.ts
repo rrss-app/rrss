@@ -90,6 +90,8 @@ export const PREVIEW_FOCUS: FocusPage = {
   ],
 };
 
+/** 预览里的订阅都已抓取过（首次抓取的进度只看从未抓取过的源）。 */
+const FETCHED_AT = Date.now() - 30 * 60_000;
 export const PREVIEW_FEEDS: FeedTree = {
   folders: [
     {
@@ -99,7 +101,7 @@ export const PREVIEW_FEEDS: FeedTree = {
       indent: 0,
       position: 0,
       feeds: [
-        { id: 1, title: "闲聊广场", url: "https://xianliao.example/index.xml", error: null, noisy: true, folder_id: 1, icon_href: "", retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false },
+        { id: 1, title: "闲聊广场", url: "https://xianliao.example/index.xml", error: null, noisy: true, folder_id: 1, icon_href: "", retention_days: null, interval_minutes: null, last_fetched_at: FETCHED_AT, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false },
       ],
     },
     {
@@ -109,12 +111,12 @@ export const PREVIEW_FEEDS: FeedTree = {
       indent: 0,
       position: 1,
       feeds: [
-        { id: 2, title: "Compiler Notes", url: "https://compiler-notes.example/feed.xml", error: null, noisy: false, folder_id: 2, icon_href: "", retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false },
+        { id: 2, title: "Compiler Notes", url: "https://compiler-notes.example/feed.xml", error: null, noisy: false, folder_id: 2, icon_href: "", retention_days: null, interval_minutes: null, last_fetched_at: FETCHED_AT, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false },
       ],
     },
   ],
   uncategorized: [
-    { id: 3, title: "gadgetwire", url: "http://192.0.2.10:1200/gadgetwire", error: { code: "feed_refresh_http", params: { status: 503 }, detail: "http status 503" }, noisy: false, folder_id: 0, icon_href: "", retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, health: null, position: 2, empty: false },
+    { id: 3, title: "gadgetwire", url: "http://192.0.2.10:1200/gadgetwire", error: { code: "feed_refresh_http", params: { status: 503 }, detail: "http status 503" }, noisy: false, folder_id: 0, icon_href: "", retention_days: null, interval_minutes: null, last_fetched_at: FETCHED_AT, next_fetch_at: null, limited_until: null, health: null, position: 2, empty: false },
   ],
   folder_combo: ["中文", "English"],
 };
@@ -129,7 +131,7 @@ export const PREVIEW_MEMORY: MemoryPage = {
 
 export const PREVIEW_RULES: RulesPage = {
   rules: [{ id: 1, summary: { code: "rule_summary", params: { effect: "boost" } }, scope_name: "", polarity: "like", dimension_id: "title_kw", pattern: "Rust", scope_kind: "global", scope_id: 0, weight: 10, source: "manual", enabled: true, pending: false, pack_id: "" }],
-  presets: [{ id: "dev-focus", name: "开发关注", description: "Rust 等", rule_count: 3, enabled_count: 0, installed: false }],
+  presets: [{ id: "dev-focus", name: "开发关注", description: "Rust 等", rule_count: 3, enabled_count: 0, installed: false, polarity: "like" }],
   folders: [], feeds: [], hide_threshold: -10,
 };
 

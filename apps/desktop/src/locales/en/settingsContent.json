@@ -204,7 +204,6 @@
     },
     "action": {
       "unsubscribe": "Unsubscribe",
-      "add": "Add",
       "newFolder": "New folder",
       "import": "Import",
       "export": "Export",
@@ -228,18 +227,11 @@
     },
     "add": {
       "title": "Add a feed",
-      "hint": "Paste a feed URL to add a source you follow.",
+      "hint": "Paste a website, blog, article or feed address and find the feeds to subscribe to.",
       "urlAria": "Feed URL",
-      "urlPlaceholder": "Paste a feed URL, such as https://example.com/feed.xml",
-      "button": "Add",
-      "success": "Added: {{message}}",
-      "formats": "Supports RSS, Atom, and JSON Feed.",
-      "notice": {
-        "fetching": "Added; fetching in the background",
-        "offline": "Added; you’re offline, so fetching will continue once you’re back online",
-        "deferred": "Added, {{reason}}",
-        "not_scheduled": "Added, but fetching isn’t scheduled: {{reason}}"
-      }
+      "urlPlaceholder": "Paste a website, blog, article or feed address",
+      "button": "Add…",
+      "formats": "RSS, Atom and JSON Feed are supported; you can also import OPML there."
     },
     "display": {
       "title": "Display",

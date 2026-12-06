@@ -21,6 +21,7 @@ const PAGE: RulesPage = rulesPageFixture({
       rule_count: 3,
       enabled_count: 0,
       installed: false,
+      polarity: "like",
     },
   ],
 });

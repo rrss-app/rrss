@@ -290,5 +290,76 @@
     "separator": " · ",
     "reach_other": "近 30 天另有 {{count}} 篇 · 读过 {{read}} 篇",
     "risky_other": "另有 {{count}} 条可能误伤常读内容"
+  },
+  "onboarding": {
+    "saveFailed": "没能保存这项设置",
+    "welcome": {
+      "eyebrow": "还没有订阅",
+      "title": "先加几个常看的网站，焦点就从这里开始",
+      "sub": "粘贴网站首页、博客或任意一篇文章的链接，RRSS 会找出能订阅的 feed。每天的焦点从你订阅的网站里挑。"
+    },
+    "checklist": {
+      "title": "起步清单",
+      "progress": "{{done}} / {{total}} · 都可以以后再做",
+      "allDone": "都完成了",
+      "collapse": "收起",
+      "hide": "不再显示",
+      "hidden": "起步清单已隐藏，可在「关于」里重新显示",
+      "separator": "、",
+      "doneLabel": "已完成",
+      "todoLabel": "未完成",
+      "feeds": {
+        "title": "添加订阅",
+        "todo": "焦点、规则和简报都要先有文章。加完会立刻抓取一次。",
+        "done_other": "已订阅 {{count}} 个源",
+        "action": "在上面添加"
+      },
+      "presets": {
+        "title": "启用规则预设",
+        "todo": "现成的规则，不需要模型：广告、标题党等命中后挪出焦点，「开发关注」把相关文章往前排。",
+        "done": "已启用 {{names}}",
+        "action": "挑选",
+        "adjust": "调整",
+        "collapse": "收起",
+        "dislike": "少看",
+        "like": "多看",
+        "note": "都能在「设置 → 规则」里改规则或整套移除。",
+        "failed": "没能更改这套预设"
+      },
+      "model": {
+        "title": "连接模型",
+        "todo": "可选。用于摘要、简报、翻译和对话；不连也能用焦点、规则和搜索。",
+        "done": "已连接模型服务",
+        "action": "去连接",
+        "manage": "管理"
+      }
+    },
+    "banner": {
+      "title": "起步清单 {{done}} / {{total}}",
+      "left": "还可以{{items}}",
+      "expand": "展开",
+      "hide": "不再显示起步清单",
+      "hideTitle": "不再显示（可在「关于」里重开）"
+    },
+    "firstFetch": {
+      "title": "正在首次抓取",
+      "progress": "{{done}} / {{total}} 个源 · 文章到一批就排进来"
+    },
+    "firstTip": {
+      "text": "焦点会照你的阅读慢慢调整：打开、收藏、赞或踩都算数。每张卡片下面写着它为什么排在这里。",
+      "ok": "知道了"
+    },
+    "about": {
+      "title": "起步清单",
+      "hidden": "已隐藏。放回焦点页，接着做没做完的几项。",
+      "shown": "正显示在焦点页。",
+      "allDone": "三项都已完成。",
+      "show": "显示起步清单"
+    },
+    "language": {
+      "line": "界面语言：{{language}}",
+      "follow": "{{language}}（跟随系统）",
+      "change": "更改"
+    }
   }
 }

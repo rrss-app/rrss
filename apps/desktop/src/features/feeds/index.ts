@@ -12,3 +12,5 @@ export { findFeed, scopeTitle, scopeUnread } from "./feedTree";
 export { formatRefreshTime } from "./refreshTime";
 export { feedAlert, type FeedAlert } from "./feedAlert";
 export { feedHealthKind, feedHealthLabel, feedHealthDetail, formatFeedError } from "./feedHealth";
+export { AddFeedPanel } from "./AddFeedPanel";
+export { AddFeedDialog } from "./AddFeedDialog";

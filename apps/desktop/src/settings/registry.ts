@@ -57,6 +57,8 @@ export const REGISTRY = {
   web_open_mode: { hint: true, options: ["reader", "web", "browser"] },
   web_original_tip: {},
   web_first_tip: {},
+  setup_checklist_hidden: {},
+  focus_first_tip: {},
   allow_embedding_model_change: { hint: true },
   feed_icons_enabled: { hint: true },
   feed_fetch_interval_minutes: { hint: true, control: true, display: "number", unit: true },

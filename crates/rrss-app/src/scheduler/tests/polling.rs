@@ -137,3 +137,31 @@ async fn loop_wakes_for_the_earliest_deadline_and_on_reschedule() {
     requests(2).await;
     assert!(scheduler.shutdown().await);
 }
+
+#[tokio::test]
+async fn opml_import_starts_the_first_fetch_without_waiting_for_the_loop_bound() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(RSS))
+        .mount(&server)
+        .await;
+    let (_dir, path) = fixture();
+    let scheduler = Scheduler::create(NetworkClients::new(&path)).unwrap();
+    // The loop has nothing due and would sleep for the whole hour.
+    scheduler.start_polling_with_interval(Duration::from_secs(3600));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let xml = format!(
+        r#"<?xml version="1.0"?><opml version="2.0"><body><outline type="rss" text="Imported" xmlUrl="{}/feed.xml"/></body></opml>"#,
+        server.uri()
+    );
+    let report = scheduler.import_opml(xml).await.unwrap();
+    assert_eq!(report.imported, 1);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while server.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("imported feed was not fetched before the long loop bound");
+    assert!(scheduler.shutdown().await);
+}

@@ -222,6 +222,9 @@ export function FocusPane({
   onSpotAction,
   hiddenMenuItem,
   columnHeading,
+  welcome,
+  ledes,
+  firstFetching = false,
 }: {
   page: FocusPage | null;
   feeds: FeedView[];
@@ -276,6 +279,12 @@ export function FocusPane({
   hiddenMenuItem?: (close: () => void) => ReactNode;
   /** 栏目刊头。有值时不显示简报横幅与导语。 */
   columnHeading?: { name: string; note: string };
+  /** 空库版面（还没有订阅）：刊头之下只放它，不显示顶栏按钮、空状态与列表。由焦点功能域提供。 */
+  welcome?: ReactNode;
+  /** 刊头下的横幅（首次抓取、起步清单、第一次的提示），由焦点功能域提供。 */
+  ledes?: ReactNode;
+  /** 首次抓取还没完成：列表还空时放骨架，不说「暂无条目」。 */
+  firstFetching?: boolean;
 }) {
   const { t } = useTranslation("focus");
   const root = useRef<HTMLDivElement>(null);
@@ -323,7 +332,9 @@ export function FocusPane({
   }, [visible, visibleEnd, onVisibleEnd]);
   const requestedFor = useRef(0);
   const empty = focusEmptyState(page, feeds);
-  const hasEmpty = page !== null && !!empty.message;
+  const hasWelcome = !!welcome;
+  const waitingFirst = firstFetching && page !== null && rows.length === 0 && page.list_scope !== "starred";
+  const hasEmpty = page !== null && !!empty.message && !hasWelcome && !waitingFirst;
   const noisyLabel = noisyToggleLabel(feeds, ranking.hide_noisy);
   useRetainedScroll(root, visible);
   // 切回这个主栏目：新内容淡入并上移 4px，旧内容不做退场。
@@ -345,7 +356,7 @@ export function FocusPane({
     observer.observe(el);
     return () => observer.disconnect();
     // 空状态提示夹在页眉和列表之间，出现 / 消失时要重量。
-  }, [visible, hasEmpty, parent]);
+  }, [visible, hasEmpty, hasWelcome, waitingFirst, parent]);
   useLayoutEffect(() => {
     visibleRef.current = visible;
     if (!visible || !pendingTop.current) return;
@@ -427,7 +438,8 @@ export function FocusPane({
   }, [visible, onLoadMore, page?.has_more, rows.length, pageKey, loading, loadingMore, moreError, parent]);
   return (
     <div className="focus" ref={root} hidden={!visible} inert={!visible}>
-      <div className="toolbar" data-tauri-drag-region="deep">
+      {/* 空库时顶栏只留拖动区与窗口三键的位置，筛选与操作按钮不显示。 */}
+      <div className="toolbar" data-tauri-drag-region="deep">{welcome ? null : <>
         <Segmented className="toolbar-group segmented" role="group" aria-label={t("pane.filterLabel")}>
           {FILTERS.map((f) => (
             <button key={f.id} type="button" className="tab" title={t(`pane.filter.${f.id}`)} data-on={page?.filter === f.id ? "1" : "0"} onClick={() => onFilter(f.id)}>
@@ -490,7 +502,7 @@ export function FocusPane({
             </button>
           ) : null}
         </div>
-      </div>
+      </>}</div>
       <div className="scroll" data-testid="focus-scroll" ref={parent} aria-busy={page === null || loading} tabIndex={returnFocus ? -1 : undefined}>
         {/* 零高度的吸顶条：提示浮在列表上方，出现和消失都不挤动下面的内容。 */}
         <div className="focus-new" aria-live="polite">
@@ -509,6 +521,7 @@ export function FocusPane({
               <span className="focus-lede-cta">{t("pane.digestCta")}<Icon name="chevronRight" size={14} /></span>
             </button>
           ) : null}
+          {welcome ? null : ledes}
           {rankingNoteText(ranking.ranking_note) || noisyLabel ? (
             <div className="focus-banners">
               {rankingNoteText(ranking.ranking_note) ? (
@@ -526,6 +539,9 @@ export function FocusPane({
             </div>
           ) : null}
         </div>
+        {welcome}
+        {waitingFirst && !hasWelcome ? <div className="focus-first-skeleton" aria-hidden="true">
+          {[0, 1].map((n) => <ArticleCardSkeleton key={n} headline={n === 0} />)}</div> : null}
         {hasEmpty ? (
           <div className="empty">
             <span className="empty-icon"><Icon name={emptyIcon(page, feeds)} size={22} /></span>

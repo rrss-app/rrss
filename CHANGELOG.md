@@ -4,6 +4,16 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Added
+
+- A new library opens on a focus page that is the place to add subscriptions: paste a website, blog, article or feed address, and RRSS finds the feeds you can subscribe to, showing each one's type, last update, item count and sample titles. Pick one or several, optionally put them in a folder, or import an OPML file. When nothing is found, the page explains why (the page can't be opened, the site blocks automated visits, no feed was found, or the site needs an RSSHub route) and what to do next.
+- "Add subscription…" in the feeds sidebar and the address box in Settings → Subscriptions open the same finder in a dialog.
+- After subscribing, a banner shows the first fetch's progress while articles fill in, and a short getting-started checklist suggests turning on rule presets and connecting a model. Both steps are optional; the checklist can be hidden and reopened from About.
+
+### Changed
+
+- Importing an OPML file starts fetching the new feeds right away instead of waiting for the next scheduled refresh.
+
 ## [0.5.2] - 2026-12-02
 
 ### Added

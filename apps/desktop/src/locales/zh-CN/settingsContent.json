@@ -203,7 +203,6 @@
     },
     "action": {
       "unsubscribe": "退订",
-      "add": "添加",
       "newFolder": "新建文件夹",
       "import": "导入",
       "export": "导出",
@@ -225,18 +224,11 @@
     },
     "add": {
       "title": "添加订阅",
-      "hint": "粘贴订阅地址，添加你关注的来源。",
+      "hint": "粘贴网站、博客、文章或 feed 地址，在弹层里找出能订阅的 feed。",
       "urlAria": "订阅地址",
-      "urlPlaceholder": "粘贴订阅地址，例如 https://example.com/feed.xml",
-      "button": "添加",
-      "success": "添加成功：{{message}}",
-      "formats": "支持 RSS、Atom 和 JSON Feed。",
-      "notice": {
-        "fetching": "已添加，正在后台抓取",
-        "offline": "已添加，网络不可用，联网后继续抓取",
-        "deferred": "已添加，{{reason}}",
-        "not_scheduled": "已添加，但未安排抓取：{{reason}}"
-      }
+      "urlPlaceholder": "粘贴网站、博客、文章或 feed 地址",
+      "button": "添加…",
+      "formats": "支持 RSS、Atom 和 JSON Feed，也可以在弹层里导入 OPML。"
     },
     "display": {
       "title": "显示",

@@ -1,4 +1,5 @@
-import { act, useState } from "react";
+import { act, useState, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { FocusScreen } from "./FocusScreen";
 import { createFocusSession } from "./focusSession";
@@ -10,6 +11,8 @@ import { createArticleWriteOrder } from "../../lib/articleWriteOrder";
 
 const harness = createReactHarness();
 afterEach(() => { harness.cleanup(); vi.restoreAllMocks(); });
+/** 焦点页读共享的订阅树与起步清单设置。 */
+const withQueries = (node: ReactNode) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>;
 it("owns keyboard navigation, resets it on equal-size scope changes and retains the range while hidden", async () => {
   let scope = "all";
   const notify = vi.fn();
@@ -28,7 +31,7 @@ it("owns keyboard navigation, resets it on equal-size scope changes and retains 
     return <><button onClick={() => setActive(!active)}>切页</button><FocusScreen session={session} active={active} shortcuts={active}
       onOpen={onOpen} onCite={onCite} onRate={onRate} ratings={createArticleWriteOrder()} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} /></>;
   }
-  const { host } = harness.mount(<Screen />);
+  const { host } = harness.mount(withQueries(<Screen />));
   await harness.flush();
   pressKey("j"); pressKey("Enter");
   expect(onOpen).toHaveBeenLastCalledWith(1);
@@ -68,8 +71,8 @@ it("keeps later pages and the scroll position when a cluster expands, then resto
   vi.spyOn(api, "focusClusterMembers").mockResolvedValue([rep, { ...focusRow(9, "同簇第二篇"), cluster_id: 7 }]);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1024);
-  const { host } = harness.mount(<FocusScreen session={session} active shortcuts
-    onOpen={() => {}} onCite={() => {}} onRate={() => {}} ratings={createArticleWriteOrder()} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} />);
+  const { host } = harness.mount(withQueries(<FocusScreen session={session} active shortcuts
+    onOpen={() => {}} onCite={() => {}} onRate={() => {}} ratings={createArticleWriteOrder()} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} />));
   await harness.flush();
   if (!session.getSnapshot().page?.articles.some((row) => row.id === later.id)) await session.loadMore();
   await harness.flush();

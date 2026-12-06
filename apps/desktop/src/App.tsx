@@ -15,7 +15,7 @@ import { useOverlayStack } from "./lib/useOverlayStack";
 import { useWindowKeydown } from "./lib/useWindowKeydown";
 import { ConfirmBar } from "./components/ConfirmBar";
 import { CloseAskDialog, trayLabels } from "./app/CloseAskDialog";
-import { LanguageSwitch } from "./app/LanguageSwitch";
+import { LanguageLine, LanguageSwitch } from "./app/LanguageSwitch";
 import { AboutOverlay } from "./components/AboutOverlay";
 import { Toast } from "./components/Toast";
 import { ProbePage, RenderFixture } from "./components/DevPages";
@@ -48,9 +48,9 @@ import type { ReaderCitationSource, ReaderHostHandle, ReaderOpenOptions, ReaderR
 import { CommandPalette } from "./features/search";
 import { ChatActivity, ChatContextMeter, ChatModelChip, ChatPane, Composer, JumpToLatest, LinkPreview, createDraftStore, createJumpController, useConversationRuntime } from "./features/chat";
 import { DigestScreen } from "./features/digest";
-import { FocusScreen, FocusTraining, columnName, createFocusSession, type FocusNotice, type FocusTrainingHandle } from "./features/focus";
+import { FocusScreen, FocusTraining, SetupChecklistReopen, columnName, createFocusSession, type FocusNotice, type FocusTrainingHandle } from "./features/focus";
 import { FocusColumnScreen, FocusReader, FocusSettings, type ReaderList } from "./app/FocusAdapters";
-import { FeedsScreen, createFeedsSession } from "./features/feeds";
+import { AddFeedDialog, FeedsScreen, createFeedsSession } from "./features/feeds";
 import { useReaderCitations } from "./app/useReaderCitations";
 import { Sidebar, type MainView, type SidebarHandle } from "./app/Sidebar";
 import { WindowControls } from "./app/WindowControls";
@@ -78,7 +78,7 @@ function primeSettingsPages(client: QueryClient) {
   if (!client.isMutating({ mutationKey: backupKeys.write })) warm(backupKeys.page, () => client.prefetchQuery(backupQueryOptions()));
 }
 
-type Overlay = "web-warning" | "confirm" | "about" | "settings" | "feed-edit" | "reader" | "training" | "close-ask";
+type Overlay = "web-warning" | "confirm" | "about" | "settings" | "feed-edit" | "add-feed" | "reader" | "training" | "close-ask";
 type ReaderCitationOrigin = ReaderReturnPoint & { enter: () => void };
 
 export function App() {
@@ -128,7 +128,8 @@ function DesktopShell() {
     onMarked: () => { void feedsSession.refreshCounts(); },
   }));
   const [columnId, setColumnId] = useState<string | null>(null);
-  useFeedUpdates(queries, focus, column, feedsSession, columnId !== null, setToast);
+  const [feedsPaused, setFeedsPaused] = useState(false);
+  useFeedUpdates(queries, focus, column, feedsSession, columnId !== null, setToast, setFeedsPaused);
   const columnTitle = columnName(useQuery(feedQueryOptions()).data, columnId);
   const [readerList, setReaderList] = useState<ReaderList>("focus");
   const readerListRef = useRef<ReaderList>("focus");
@@ -150,6 +151,14 @@ function DesktopShell() {
   const [siteRuleSeed, setSiteRuleSeed] = useState<{ domain: string; url: string }>();
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("subscribe");
   const [editFeed, setEditFeed] = useState<FeedView | null>(null);
+  // 添加订阅弹层：从设置页打开时带上地址框里的地址，打开就查找。
+  const [addFeedSeed, setAddFeedSeed] = useState("");
+  // 起步清单「连接模型」：设置的模型页打开后直接弹出「添加连接」。
+  const [connectSeed, setConnectSeed] = useState(false);
+  // 源发现「网络设置」：切到「高级」页并滚到网络代理分组。
+  const [settingsAnchor, setSettingsAnchor] = useState<string>();
+  // 从「关于」重新显示起步清单：回到焦点页并展开清单。
+  const [checklistReopen, setChecklistReopen] = useState(0);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   // 从搜索打开的文章还开着：浮层收起但保留会话，阅读器返回时回到搜索。
   const [searchAway, setSearchAway] = useState(false);
@@ -177,7 +186,7 @@ function DesktopShell() {
     },
     onClosed: (id) => {
       if (id === "web-warning") webLinks.cancel();
-      if (id === "settings") primeSettingsPages(queries);
+      if (id === "settings") { setConnectSeed(false); setSettingsAnchor(undefined); primeSettingsPages(queries); }
       if (id === "feed-edit") setEditFeed(null);
       // 阅读期间保留当前条目供上下篇定位，返回未读列表时按宿主范围重读。
       if (id === "reader") {
@@ -189,7 +198,11 @@ function DesktopShell() {
       }
     },
   });
-  const { stack, top, open, closeTop, pendingLeave } = overlays;
+  const { stack, top, open, closeTop, closeTopWithoutGuard, requestLeave, pendingLeave } = overlays;
+  const topRef = useRef(top);
+  topRef.current = top;
+  // 订阅可能在弹层关掉以后才完成：只在弹层还是最上层时关它，不能误关别的层。
+  const closeAddFeed = useCallback(() => { if (topRef.current === "add-feed") closeTopWithoutGuard(); }, [closeTopWithoutGuard]);
   const readerOpen = useRef(false);
   readerOpen.current = stack.includes("reader");
   // 能在设置里修好的对话错误带一个「去设置」，直接打开对应分类。
@@ -281,7 +294,13 @@ function DesktopShell() {
   const openFeedsArticle = useCallback((id: number) => { chooseReaderList("feeds"); void openArticle(id, { returnToList: true }); }, [chooseReaderList, openArticle]);
   const openColumn = useCallback((id: string) => { void column.setFeedScope(id); setColumnId(id); setView("column"); }, [column, setView]);
   const onColumnGone = useCallback(() => { setColumnId(null); if (viewRef.current === "column") setView("focus"); }, [setView]);
-  const openSubscribe = useCallback(() => { setSettingsTab("subscribe"); open("settings"); }, [open]);
+  const openAddFeed = useCallback((url = "") => { setAddFeedSeed(url); open("add-feed"); }, [open]);
+  const openSubscribe = useCallback(() => openAddFeed(), [openAddFeed]);
+  // 订阅或导入后：焦点与订阅视图拿同一棵新树。
+  const feedsChanged = useCallback((tree?: FeedTree) => { void focus.feedsChanged(tree); void feedsSession.refresh(); }, [focus, feedsSession]);
+  const openConnectModel = useCallback(() => { setSettingsTab("model"); setConnectSeed(true); open("settings"); }, [open]);
+  const clearConnectSeed = useCallback(() => setConnectSeed(false), []);
+  const clearSettingsAnchor = useCallback(() => setSettingsAnchor(undefined), []);
   const openFeedFromCard = useCallback((feedId: number) => { void feedsSession.setScope(`feed:${feedId}`); setView("feeds"); }, [feedsSession, setView]);
   const conversationSource = useCallback(() => {
     const { view, threadId } = current.current;
@@ -376,13 +395,14 @@ function DesktopShell() {
   const searchRootRef = useRef<HTMLDivElement>(null);
   const webWarningRootRef = useRef<HTMLDivElement>(null);
   const closeAskRootRef = useRef<HTMLDivElement>(null);
-  const modalLayers: ModalLayerId[] = stack.filter((item): item is ModalLayerId & Overlay => item === "settings" || item === "feed-edit" || item === "confirm" || item === "web-warning" || item === "close-ask");
+  const addFeedRootRef = useRef<HTMLDivElement>(null);
+  const modalLayers: ModalLayerId[] = stack.filter((item): item is ModalLayerId & Overlay => item === "settings" || item === "feed-edit" || item === "add-feed" || item === "confirm" || item === "web-warning" || item === "close-ask");
   if (pendingLeave) modalLayers.push("confirm");
   if (commandPaletteOpen) modalLayers.push("search");
-  const modalTop = commandPaletteOpen ? "search" : pendingLeave ? "confirm" : top === "settings" || top === "feed-edit" || top === "confirm" || top === "web-warning" || top === "close-ask" ? top : null;
+  const modalTop = commandPaletteOpen ? "search" : pendingLeave ? "confirm" : top === "settings" || top === "feed-edit" || top === "add-feed" || top === "confirm" || top === "web-warning" || top === "close-ask" ? top : null;
   useModalFocus({ layers: modalLayers, activeId: modalTop, suspended: false,
-    roots: { settings: settingsRootRef, "feed-edit": feedEditRootRef, confirm: confirmRootRef, search: searchRootRef, "web-warning": webWarningRootRef, "close-ask": closeAskRootRef },
-    initialFocus: { settings: "[data-settings-back]", confirm: "[data-confirm-cancel]", search: "input", "close-ask": "[data-close-tray]" },
+    roots: { settings: settingsRootRef, "feed-edit": feedEditRootRef, "add-feed": addFeedRootRef, confirm: confirmRootRef, search: searchRootRef, "web-warning": webWarningRootRef, "close-ask": closeAskRootRef },
+    initialFocus: { settings: "[data-settings-back]", "add-feed": ".add-feed-field input", confirm: "[data-confirm-cancel]", search: "input", "close-ask": "[data-close-tray]" },
   });
   const trapBackground = modalTop !== null;
 
@@ -437,6 +457,13 @@ function DesktopShell() {
     setToast({ message: t("citeGroup.done", { count: citations.length }), actionLabel: t("citeGroup.action"), onAction: () => selectThread(0) });
   }, [drafts, selectThread, t]);
   const managePool = useCallback(() => { setSettingsTab("model"); open("settings"); }, [open]);
+  // 源发现「页面打不开」的「网络设置」：代理在「高级」页。弹层是从设置里打开的，就先收起弹层再切分类并滚到网络一节。
+  const openNetworkSettings = useCallback(() => {
+    const showProxy = () => { setSettingsTab("advanced"); setSettingsAnchor("advanced-network-proxy"); };
+    if (!stack.includes("settings")) { showProxy(); open("settings"); return; }
+    if (top === "add-feed") closeTopWithoutGuard();
+    requestLeave("settings", showProxy);
+  }, [stack, top, open, closeTopWithoutGuard, requestLeave]);
   const askThreadAction = useCallback((title: string, message: string, onOk: () => void, options?: AskOptions) => {
     setConfirm({ title, message, onOk, ...options });
     open("confirm");
@@ -476,7 +503,9 @@ function DesktopShell() {
       columnId={columnId} onOpenColumn={openColumn} onColumnGone={onColumnGone} notify={setToast} />
     <main className="main" inert={trapBackground}>
       <FocusScreen session={focus} active={view === "focus"} shortcuts={view === "focus" && stack.length === 0 && !commandPaletteOpen && !pendingLeave}
-        onOpen={openFocusArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} ratings={ratings} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast} />
+        onOpen={openFocusArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} ratings={ratings} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast}
+        onFeedsChanged={feedsChanged} onConnectModel={openConnectModel} onNetworkSettings={openNetworkSettings} languageLine={<LanguageLine />}
+        feedsPaused={feedsPaused} reopenChecklist={checklistReopen} />
       {columnId ? <FocusColumnScreen feeds={feedsSession} session={column} active={view === "column"} scope={columnId} name={columnTitle || t("column.fallbackName")}
         shortcuts={view === "column" && stack.length === 0 && !commandPaletteOpen && !pendingLeave}
         onOpen={openColumnArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} ratings={ratings} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast} /> : null}
@@ -523,10 +552,11 @@ function DesktopShell() {
         </div>} navigationFoot={<><div className="settings-theme"><span>{t("settings.theme")}</span><ChipBar className="segmented" value={theme} options={THEMES.map((id) => ({ id, label: t(`theme.${id}`) }))} onChange={(next) => {
             setTheme(next); document.documentElement.dataset.theme = next; void api.setSetting("theme_preference", next).catch(() => {});
           }} /></div><LanguageSwitch /></>} tab={settingsTab} onTab={(next) => {
-          if (next !== settingsTab) overlays.requestLeave("settings", () => setSettingsTab(next));
+          if (next !== settingsTab) overlays.requestLeave("settings", () => { setConnectSeed(false); setSettingsTab(next); });
         }} onEditStateChange={onSettingsEditStateChange} onAsk={(title, message, onOk, options) => {
           setConfirm({ title, message, onOk, ...options }); open("confirm");
-        }} onOpenArticle={openArticle} />
+        }} onOpenArticle={openArticle} onAddFeed={openAddFeed} connectSeed={connectSeed} onConnectSeedUsed={clearConnectSeed}
+          anchorSeed={settingsAnchor} onAnchorSeedUsed={clearSettingsAnchor} />
       </div>
     </div>}
     {editFeed && stack.includes("feed-edit") && <div className="settings-dialog-scrim" style={layer("feed-edit")} inert={modalTop !== "feed-edit"}>
@@ -538,7 +568,12 @@ function DesktopShell() {
           }} />
       </div>
     </div>}
-    {stack.includes("about") && <AboutOverlay onClose={closeTop} style={layer("about")} />}
+    {stack.includes("add-feed") && <AddFeedDialog rootRef={addFeedRootRef} style={layer("add-feed")} inert={modalTop !== "add-feed"} active={modalTop === "add-feed"}
+      initialQuery={addFeedSeed} onClose={closeAddFeed} onDone={(message) => setToast({ message })} onChanged={feedsChanged}
+      onNetworkSettings={openNetworkSettings} />}
+    {stack.includes("about") && <AboutOverlay onClose={closeTop} style={layer("about")}>
+      <SetupChecklistReopen notify={setToast} onShown={() => { closeTop(); setView("focus"); setChecklistReopen((n) => n + 1); }} />
+    </AboutOverlay>}
     <FocusTraining ref={trainingRef} session={focus} ratings={ratings} onFeedback={syncFeedback} open={stack.includes("training")} style={layer("training")} onOpen={openTraining} onClose={closeTop} notify={setToast} />
     {stack.includes("confirm") && confirm && <ConfirmBar rootRef={confirmRootRef} inert={commandPaletteOpen} title={confirm.title} message={confirm.message}
       okLabel={confirm.okLabel} cancelLabel={confirm.cancelLabel} style={layer("confirm")}

@@ -1,7 +1,9 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { FocusPane } from "../../components/FocusPane";
 import type { SignalSurface } from "../../bindings";
-import { api, copyText, type ArticleView, type CitationView } from "../../lib/api";
+import { api, copyText, type ArticleView, type CitationView, type FeedTree } from "../../lib/api";
+import { feedQueryOptions } from "../../lib/feedQuery";
 import { useTranslation } from "../../i18n";
 import { trackEvent } from "../../lib/signals";
 import { navigableRowIndices, rowKey } from "../../lib/focusUtils";
@@ -13,8 +15,10 @@ import { HiddenListDialog, HiddenMenuItem, type HiddenScope } from "./HiddenList
 import { ClusterSummary } from "./ClusterSummary";
 import { createClusterSummaries, useClusterSummaries } from "./clusterSummaries";
 import type { ArticleWriteOrder } from "../../lib/articleWriteOrder";
+import { FocusLedes, FocusWelcome, useOnboardingSettings } from "./FocusOnboarding";
+import { hasSavedPages, subscriptions, useFirstFetch } from "./onboarding";
 
-export const FocusScreen = memo(function FocusScreen({ session, active, shortcuts, onOpen, onCite, onCiteGroup, onRate, ratings, onOpenDigest, onOpenSearch, onOpenFeed, onManageModels, notify, surface = "focus", column }: {
+export const FocusScreen = memo(function FocusScreen({ session, active, shortcuts, onOpen, onCite, onCiteGroup, onRate, ratings, onOpenDigest, onOpenSearch, onOpenFeed, onManageModels, notify, surface = "focus", column, onFeedsChanged, onConnectModel, onNetworkSettings, languageLine, feedsPaused = false, reopenChecklist = 0 }: {
   session: FocusSession;
   active: boolean;
   shortcuts: boolean;
@@ -37,9 +41,35 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   /** 综述没配摘要模型时的「去设置」：打开设置的模型页。 */
   onManageModels?: () => void;
   notify: (notice: FocusNotice) => void;
+  /** 空库版面里订阅或导入后：新订阅树交给焦点与订阅视图。缺省只重读本列表。 */
+  onFeedsChanged?: (tree?: FeedTree) => void;
+  /** 起步清单「连接模型」：打开与「设置 → 模型 → 添加连接」相同的弹层。 */
+  onConnectModel?: () => void;
+  /** 源发现「页面打不开」的「网络设置」。 */
+  onNetworkSettings?: () => void;
+  /** 空库版面页底的界面语言一行。 */
+  languageLine?: ReactNode;
+  /** 调度器处于离线暂停抓取：首次抓取横幅与骨架暂停显示，联网后恢复。 */
+  feedsPaused?: boolean;
+  /** 从「关于」重新显示起步清单时递增。 */
+  reopenChecklist?: number;
 }) {
   const { t } = useTranslation("focus");
   const state = useFocusSnapshot(session);
+  // 初次使用只在主界面的今日焦点：订阅数来自共享的订阅树快照，读到之前不出空库版面。
+  // 只有手动收录网页文章（没有 RSS 订阅）时不退回空库版面，免得切到「收藏 / 未读」把顶栏藏掉。
+  const tree = useQuery(feedQueryOptions()).data;
+  const subscribed = column ? [] : subscriptions(tree);
+  const firstFetch = useFirstFetch(subscribed, feedsPaused);
+  const checklist = useOnboardingSettings(notify);
+  const welcomeShown = !column && !!tree && state.page !== null && subscribed.length === 0 && !hasSavedPages(tree) && !state.page.articles.length;
+  const feedsChanged = (next?: FeedTree) => { if (onFeedsChanged) onFeedsChanged(next); else void session.feedsChanged(next); };
+  const onboarding = {
+    onConnectModel: onConnectModel ?? (() => onManageModels?.()),
+    onManageModels: () => onManageModels?.(),
+    onRulesChanged: () => void session.reload(),
+    notify,
+  };
   const scrollRoot = useRef<HTMLDivElement>(null);
   const observeExposure = useExposureTracker({ surface, root: scrollRoot, active: active && shortcuts });
   const hiddenScope: HiddenScope | undefined = column
@@ -171,6 +201,10 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   return <>{hiddenOpen && <HiddenListDialog scope={hiddenScope} onClose={() => setHiddenOpen(false)}
     onOpenArticle={(id) => { clearFocus(); onOpen(id); }} onChanged={() => void session.reload()} />}
   <FocusPane visible={active} columnHeading={columnHeading}
+    welcome={welcomeShown ? <FocusWelcome {...onboarding} checklist={checklist} onChanged={feedsChanged} onNetworkSettings={onNetworkSettings} languageLine={languageLine} /> : undefined}
+    firstFetching={!!firstFetch}
+    ledes={column ? undefined : <FocusLedes {...onboarding} checklist={checklist} firstFetch={firstFetch} feeds={subscribed.length}
+      articles={(state.page?.articles.length ?? 0) > 0} reopenRevision={reopenChecklist} />}
     hiddenMenuItem={(close) => <HiddenMenuItem scope={hiddenScope} onSelect={() => { close(); setHiddenOpen(true); }} />} scrollRootRef={scrollRoot} onObserveArticle={observeExposure}
     spotReviews={state.spotReviews} spotBusy={state.spotBusy} onSpotAction={(id, action) => void session.decideSpotCheck(id, action)}
     page={state.page} feeds={state.feeds} expandedCluster={state.expandedCluster}

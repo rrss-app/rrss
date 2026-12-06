@@ -1,5 +1,5 @@
 import { settingOptions } from "./registry";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ModelBindingsView, ModelChoice, ModelPoolView, ProviderView } from "../lib/api";
 import { formatNotice } from "../lib/notice";
@@ -42,10 +42,13 @@ export const USE_GROUPS: Array<{ id: UseGroupId; tasks: string[]; need?: Need }>
 /** 一键应用默认勾选的组：翻译、嵌入通常要专用模型，对话单独选。 */
 const APPLY_DEFAULT = ["summary", "digest", "memory"];
 
-export function ModelPane({ onAsk, onNavigate, onEditStateChange }: {
+export function ModelPane({ onAsk, onNavigate, onEditStateChange, connectSeed = false, onConnectSeedUsed }: {
   onAsk: Ask;
   onNavigate: Navigate;
   onEditStateChange?: (state: SettingsEditState | null) => void;
+  /** 从起步清单进来：服务商预设读到后直接打开「添加连接」，之后沿用同一套添加模型与用途引导。 */
+  connectSeed?: boolean;
+  onConnectSeedUsed?: () => void;
 }) {
   const { t } = useTranslation("settingsModels");
   const { report } = useMergedEditState(onEditStateChange);
@@ -69,6 +72,12 @@ export function ModelPane({ onAsk, onNavigate, onEditStateChange }: {
     const key = `connection.presetName.${preset.id}` as "connection.presetName.ollama";
     return i18n.exists(key, { ns: "settingsModels" }) ? { ...preset, name: String(i18n.t(key, { ns: "settingsModels" })) } : preset;
   });
+  const presetsReady = presetList.length > 0;
+  useEffect(() => {
+    if (!connectSeed || !presetsReady) return;
+    setConnection({});
+    onConnectSeedUsed?.();
+  }, [connectSeed, presetsReady, onConnectSeedUsed]);
   const value = (id: string) => schema.data?.values.find((v) => v.id === id)?.value ?? "";
   const tierSpec = schema.data?.specs.find((s) => s.id === "ai_input_tier");
   const tier = tierSpec?.kind.type === "enum" ? settingOptions("ai_input_tier", tierSpec.kind.options).find((o) => o.id === value("ai_input_tier"))?.label : "";

@@ -9,14 +9,18 @@ test("adding continues while feeds load; background updates preserve drafts and 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
   const input = settings.getByRole("textbox", { name: "订阅地址", exact: true });
-  const add = settings.getByRole("button", { name: "添加", exact: true });
-  await input.fill("https://first.test/rss");
-  await add.click();
-  await expect(input).toBeEnabled();
-  await expect(input).toHaveValue("");
-  await input.fill("https://second.test/rss");
-  await add.click();
-  await expect(input).toHaveValue("");
+  // The settings address box hands the address to the add-subscription dialog, which finds and subscribes.
+  const add = async (url: string) => {
+    await input.fill(url);
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    const dialog = page.locator(".add-feed-dialog");
+    await expect(dialog.locator(".add-feed-cand")).toHaveCount(1);
+    await dialog.getByTestId("add-feed-subscribe").click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await add("https://first.test/rss");
+  await add("https://second.test/rss");
   // Keep an unfinished third address while the first two complete.
   await input.fill("https://draft.test/rss");
   const article = { ...MOCK_FOCUS.articles.find(row => row.row_kind === 0)!, id: 9001,

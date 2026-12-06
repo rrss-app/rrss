@@ -31,6 +31,9 @@ import type {
   McpImportEntry,
   AddFeedResult,
   AddFeedNotice,
+  DiscoveredFeed,
+  DiscoverFeedsError,
+  DiscoverFeedsResult,
   OpmlImportView,
   PrefsSkipView,
   FeedUpdated,
@@ -178,6 +181,9 @@ export type {
   ClusterArticleView,
   AddFeedResult,
   AddFeedNotice,
+  DiscoveredFeed,
+  DiscoverFeedsError,
+  DiscoverFeedsResult,
   OpmlImportView,
   PrefsSkipView,
   FeedUpdated,
@@ -466,6 +472,15 @@ export const api = {
     feedUpdates?.changed({ run_id: "", generation: null, status: "acknowledged", derived_degraded: false, feed_id: result.id, inserted: 0, error: null });
     return result;
   },
+  /**
+   * 源发现：按输入的网址找可订阅的 feed，只访问这个站点和它声明的 feed 地址。
+   * 同一个 `requestId` 的新查找替换在途的那次；失败以 `DiscoverFeedsError` 拒绝（见 `discoverError`）。
+   */
+  discoverFeeds: (requestId: string, url: string) =>
+    invoke<DiscoverFeedsResult>("discover_feeds", { request: { kind: "start", request_id: requestId, url } }),
+  /** 取消在途的查找；那次查找以 `cancelled` 结束。 */
+  cancelDiscoverFeeds: (requestId: string) =>
+    invoke<DiscoverFeedsResult>("discover_feeds", { request: { kind: "cancel", request_id: requestId } }),
   saveFeed: (args: SaveFeedArgs) => invoke<FeedTree>("save_feed", { args }),
   /** 手动重试单个订阅，结果写入后返回；不绕过网站限流。 */
   refreshFeed: (id: number) => invoke<null>("refresh_feed", { id }),
@@ -604,6 +619,13 @@ export const api = {
   }) => invoke<number>("confirm_feature", p),
   probe: () => invoke<Record<string, unknown>>("probe_env"),
 };
+
+const DISCOVER_ERRORS: ReadonlySet<string> = new Set<DiscoverFeedsError["kind"]>(["page_unavailable", "no_feed", "site_protection"]);
+/** `discoverFeeds` 拒绝时的结果码；别的失败（宿主出错等）返回 null。 */
+export function discoverError(error: unknown): DiscoverFeedsError["kind"] | null {
+  const kind = error && typeof error === "object" ? (error as { kind?: unknown }).kind : undefined;
+  return typeof kind === "string" && DISCOVER_ERRORS.has(kind) ? kind as DiscoverFeedsError["kind"] : null;
+}
 
 export function isSafeHttpUrl(url: string): boolean {
   try {

@@ -811,6 +811,12 @@
       "hint": "How much source text each model translation request carries (200–4000 characters). Smaller is faster per request and less likely to time out, which suits local models; larger means fewer requests and more context. Parts that time out or come back malformed are split in half and retried automatically.",
       "control": "Text per request",
       "unit": "characters"
+    },
+    "setup_checklist_hidden": {
+      "label": "Hide getting started"
+    },
+    "focus_first_tip": {
+      "label": "Explain how focus is ordered when articles first appear"
     }
   },
   "storage": {

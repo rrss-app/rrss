@@ -8,6 +8,8 @@ import {
 import type { Locator, Page } from "@playwright/test";
 import { createSettingsSchema } from "../src/settings/registry";
 import type {
+  DiscoverFeedsError,
+  DiscoverFeedsResult,
   UiError,
   McpLoginResult,
   ClusterSummaryView,
@@ -169,7 +171,7 @@ export const MOCK_FEEDS: FeedTree = {
       label: "中文",
       indent: 0,
       position: 0,
-      feeds: [{ id: 1, title: "闲聊广场", url: "https://xianliao.example/index.xml", error: null, noisy: true, folder_id: 1, retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, icon_href: "", position: 0,
+      feeds: [{ id: 1, title: "闲聊广场", url: "https://xianliao.example/index.xml", error: null, noisy: true, folder_id: 1, retention_days: null, interval_minutes: null, last_fetched_at: minutesAgo(30), next_fetch_at: null, limited_until: null, icon_href: "", position: 0,
         health: { code: "feed_health_noisy", params: { window_days: 14 } }, empty: false }],
     },
     {
@@ -179,14 +181,14 @@ export const MOCK_FEEDS: FeedTree = {
       indent: 0,
       position: 1,
       feeds: [
-        { id: 2, title: "Compiler Notes", url: "https://compiler-notes.example/feed.xml", error: null, noisy: false, folder_id: 2, retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, icon_href: "", health: null, position: 0, empty: false },
-        { id: 3, title: "Byte Harbor", url: "https://byte-harbor.example/rss", error: null, noisy: false, folder_id: 2, retention_days: 0, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, icon_href: "", position: 1, empty: false,
+        { id: 2, title: "Compiler Notes", url: "https://compiler-notes.example/feed.xml", error: null, noisy: false, folder_id: 2, retention_days: null, interval_minutes: null, last_fetched_at: minutesAgo(30), next_fetch_at: null, limited_until: null, icon_href: "", health: null, position: 0, empty: false },
+        { id: 3, title: "Byte Harbor", url: "https://byte-harbor.example/rss", error: null, noisy: false, folder_id: 2, retention_days: 0, interval_minutes: null, last_fetched_at: minutesAgo(30), next_fetch_at: null, limited_until: null, icon_href: "", position: 1, empty: false,
           health: { code: "feed_health_stale", params: { quiet_days: 47, avg_interval_days: 6, failed: false, last_article_at: new Date(new Date().getFullYear(), 7, 11, 9, 30).getTime(), last_success_at: new Date().setHours(8, 2, 0, 0) } } },
       ],
     },
   ],
   uncategorized: [
-    { id: 4, title: "Gadget Wire Tech Weekly Digest Long Name", url: "http://192.0.2.10:1200/gadgetwire", error: { code: "feed_refresh_http", params: { status: 503 }, detail: "http status 503" }, noisy: false, folder_id: 0, retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, icon_href: "", position: 2,
+    { id: 4, title: "Gadget Wire Tech Weekly Digest Long Name", url: "http://192.0.2.10:1200/gadgetwire", error: { code: "feed_refresh_http", params: { status: 503 }, detail: "http status 503" }, noisy: false, folder_id: 0, retention_days: null, interval_minutes: null, last_fetched_at: minutesAgo(30), next_fetch_at: null, limited_until: null, icon_href: "", position: 2,
       health: { code: "feed_health_failing", params: { fail_count: 12, failing_days: 9, last_success_at: new Date(new Date().getFullYear(), 8, 18, 7, 40).getTime() } }, empty: false },
   ],
   folder_combo: ["中文", "English"],
@@ -385,8 +387,8 @@ export const MOCK_RULES: RulesPage = {
     { id: 4, summary: { code: "rule_summary", params: { effect: "hide" } }, scope_name: "English", polarity: "dislike", dimension_id: "url_re", pattern: "/sponsored/", scope_kind: "folder", scope_id: 2, weight: 20, source: "user", enabled: false, pending: false, pack_id: "" },
   ],
   presets: [
-    { id: "dev-focus", name: "开发者关注", description: "偏向工程与工具链内容，压低招聘与营销。", rule_count: 12, enabled_count: 11, installed: true },
-    { id: "chinese-media", name: "中文媒体降噪", description: "过滤标题党和转载。", rule_count: 8, enabled_count: 0, installed: false },
+    { id: "dev-focus", name: "开发者关注", description: "偏向工程与工具链内容，压低招聘与营销。", rule_count: 12, enabled_count: 11, installed: true, polarity: "like" },
+    { id: "chinese-media", name: "中文媒体降噪", description: "过滤标题党和转载。", rule_count: 8, enabled_count: 0, installed: false, polarity: "dislike" },
   ],
   folders: [{ id: 1, label: "中文" }, { id: 2, label: "English" }],
   feeds: [{ id: 1, label: "闲聊广场" }, { id: 2, label: "Compiler Notes" }, { id: 3, label: "Byte Harbor" }],
@@ -642,12 +644,18 @@ export type MockHostOptions = {
   settingValues?: Partial<Record<import("../src/settings/settingsSchemaData").SettingId, string>>;
   /** 自绘标题栏的窗口三键样式，默认 Windows。 */
   windowControls?: import("../src/bindings").WindowControlsStyle;
+  /**
+   * 源发现的结果，按输入的地址（去掉首尾空白）给；没列出的地址返回一个以输入为地址的 RSS 候选。
+   * 候选的 `subscribed` 按订阅树补上。运行中也可改 `__mockHost.discover`；`holdDiscover` 挂起到 `releaseDiscover()`。
+   */
+  discover?: Record<string, DiscoverFeedsResult | { error: DiscoverFeedsError }>;
+  holdDiscover?: boolean;
 };
 
 /** 在页面脚本之前注入模拟 IPC。返回的 `invoke` 同步产生结果，不涉及真实宿主。 */
 export async function installMockHost(page: Page, options: MockHostOptions = {}) {
   await page.addInitScript(
-    ({ webExtractions, webWindowError, clearWebDataError, siteRules, siteRuleReport, webLinks, linkSafety, systemLanguage, related, focus, feeds, threads, threadFolders, messages, digests, sendFailures, holdSend, ai, bindings, pool, presets, rules, memory, pi, probe, piConfig, networkProxy, generated, settings, diag, storage, retention, backup, translate, reader, readers, readerSequences, holdOpen, holdFocusPage, holdDigest, focusPageSize, clusterArticles, clusterSummaries, clusterGenerated, holdClusterSummary, clusterSummaryModelReady, holdSummary, summary, selectionTranslation, holdSelectionTranslation, refreshFails, piDelayMs, feedIconHrefs, brokenBlocks, trainingFeatures, ruleCandidates, vectorSpace, hidden, ruleStats, timelineArticles, feedsPageSize, feedsHiddenCount, feedTreeOrder, windowControls }) => {
+    ({ webExtractions, webWindowError, clearWebDataError, siteRules, siteRuleReport, webLinks, linkSafety, systemLanguage, related, focus, feeds, threads, threadFolders, messages, digests, sendFailures, holdSend, ai, bindings, pool, presets, rules, memory, pi, probe, piConfig, networkProxy, generated, settings, diag, storage, retention, backup, translate, reader, readers, readerSequences, holdOpen, holdFocusPage, holdDigest, focusPageSize, clusterArticles, clusterSummaries, clusterGenerated, holdClusterSummary, clusterSummaryModelReady, holdSummary, summary, selectionTranslation, holdSelectionTranslation, refreshFails, piDelayMs, feedIconHrefs, brokenBlocks, trainingFeatures, ruleCandidates, vectorSpace, hidden, ruleStats, timelineArticles, feedsPageSize, feedsHiddenCount, feedTreeOrder, windowControls, discover, holdDiscover }) => {
       const applyFeedTreeOrder = eval(`(${feedTreeOrder})`) as (tree: FeedTree, op: "move" | "restore", args: { items?: string[]; parentFolderId?: number | null; before?: string | null; layout?: { item: string; parent_folder_id: number | null; position: number }[] }) => { tree: FeedTree; layout: { item: string; parent_folder_id: number | null; position: number }[] };
       const collectWebArticle = (id: number) => {
         for (const value of Object.values(webLinks)) {
@@ -676,6 +684,8 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
       const pendingSummaries: Array<(text: string) => void> = [];
       const pendingClusterSummaries: Array<() => void> = [];
       const pendingOpens: Array<() => void> = [];
+      // 挂起的源发现，按 request_id；同 ID 的新查找或取消让旧的以 cancelled 结束。
+      const pendingDiscovers = new Map<string, (value: DiscoverFeedsResult | { error: DiscoverFeedsError }) => void>();
       const pendingFocusPages: Array<() => void> = [];
       const pendingDigests: Array<() => void> = [];
       const pendingTitles = new Map<number, (title: string) => void>();
@@ -792,6 +802,13 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
         },
         holdOpen,
         releaseOpen: () => { for (const finish of pendingOpens.splice(0)) finish(); },
+        discover: discover as Record<string, DiscoverFeedsResult | { error: DiscoverFeedsError }>,
+        holdDiscover,
+        releaseDiscover: () => { for (const [id, finish] of [...pendingDiscovers]) { pendingDiscovers.delete(id); finish(harness.discoverOutcome(harness.discoverInputs[id] ?? "")); } },
+        discoverInputs: {} as Record<string, string>,
+        discoverOutcome: (url: string): DiscoverFeedsResult | { error: DiscoverFeedsError } => harness.discover[url] ?? { kind: "candidates", candidates: [{
+          url: /^https?:\/\//i.test(url) ? url : `https://${url}`, title: null, feed_type: "rss", updated_at: null, entry_count: 10, sample_titles: [], subscribed: false,
+        }] },
         holdFocusPage,
         releaseFocusPage: () => { for (const finish of pendingFocusPages.splice(0)) finish(); },
         holdDigest,
@@ -1874,6 +1891,22 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
                 return 99;
               case "rescore":
                 return 128;
+              case "discover_feeds": {
+                const request = args.request as { kind: "start" | "cancel"; request_id: string; url?: string };
+                const previous = pendingDiscovers.get(request.request_id);
+                pendingDiscovers.delete(request.request_id);
+                previous?.({ kind: "cancelled" });
+                if (request.kind === "cancel") return { kind: "cancelled" };
+                const url = String(request.url ?? "").trim();
+                harness.discoverInputs[request.request_id] = url;
+                const outcome = harness.holdDiscover
+                  ? await new Promise<DiscoverFeedsResult | { error: DiscoverFeedsError }>((resolve) => pendingDiscovers.set(request.request_id, resolve))
+                  : harness.discoverOutcome(url);
+                if ("error" in outcome) throw outcome.error;
+                if (outcome.kind !== "candidates") return outcome;
+                const listed = new Set([...state.feeds.uncategorized, ...state.feeds.folders.flatMap(folder => folder.feeds)].map(feed => feed.url));
+                return { ...outcome, candidates: outcome.candidates.map(candidate => ({ ...candidate, subscribed: candidate.subscribed || listed.has(candidate.url) })) };
+              }
               case "add_feed": {
                 if (!listeners.get("feed:updated")?.size) throw new Error("feed listener must precede submission");
                 const listed = [...state.feeds.uncategorized, ...state.feeds.folders.flatMap(folder => folder.feeds)];
@@ -2035,6 +2068,8 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
       feedsHiddenCount: options.feedsHiddenCount ?? 0,
       feedTreeOrder: applyFeedTreeOrder.toString(),
       windowControls: options.windowControls ?? "windows",
+      discover: options.discover ?? {},
+      holdDiscover: options.holdDiscover ?? false,
     },
   );
 }

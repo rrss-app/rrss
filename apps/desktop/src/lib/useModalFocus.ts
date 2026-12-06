@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-export type ModalLayerId = "settings" | "feed-edit" | "confirm" | "search" | "web-warning" | "close-ask";
+export type ModalLayerId = "settings" | "feed-edit" | "add-feed" | "confirm" | "search" | "web-warning" | "close-ask";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -45,6 +45,10 @@ export function isFocusable(el: HTMLElement): boolean {
 
 export function getFocusableElements(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter((el) => el.tabIndex >= 0 && isFocusable(el));
+}
+
+function isInFloatingMenu(node: Node | null): boolean {
+  return node instanceof Element && !!node.closest("[data-floating-menu]");
 }
 
 function focusElement(el: HTMLElement | null | undefined): boolean {
@@ -134,7 +138,7 @@ export function useModalFocus({
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
-      for (const id of ["settings", "confirm", "search"] as const) {
+      for (const id of ["settings", "feed-edit", "add-feed", "confirm", "search"] as const) {
         if (rootsRef.current[id]?.current?.contains(target)) lastFocusRef.current[id] = target;
       }
     };
@@ -171,14 +175,14 @@ export function useModalFocus({
     };
 
     const onFocusIn = (event: FocusEvent) => {
-      if (event.target instanceof Node && root.contains(event.target)) return;
+      if (event.target instanceof Node && (root.contains(event.target) || isInFloatingMenu(event.target))) return;
       const items = getFocusableElements(root);
       items[0]?.focus();
     };
 
     const onMutate = () => {
       const focused = document.activeElement;
-      if (focused instanceof HTMLElement && focused.isConnected && root.contains(focused) && isFocusable(focused)) return;
+      if (focused instanceof HTMLElement && focused.isConnected && (root.contains(focused) || isInFloatingMenu(focused)) && isFocusable(focused)) return;
       const last = lastFocusRef.current[activeId];
       if (focusElement(last && root.contains(last) ? last : null)) return;
       focusInitial(activeId);

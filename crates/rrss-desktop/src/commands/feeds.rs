@@ -110,8 +110,11 @@ db_task!(rename_folder(id: i64, name: String) -> () =>
 
 db_task!(delete_folder(id: i64) -> () => |conn| rrss_app::actions::delete_folder(conn, id));
 
-db_task!(import_opml(xml: String) -> OpmlImportView =>
-    |conn| rrss_app::actions::import_opml(conn, &xml).map(Into::into));
+/// 导入后立刻唤醒抓取，新订阅不必等到下一轮定时扫描。
+#[tauri::command]
+pub async fn import_opml(state: State<'_, AppState>, xml: String) -> Result<OpmlImportView, UiError> {
+    state.scheduler.import_opml(xml).await.map_err(UiError::from)
+}
 
 db_task!(export_opml() -> String => rrss_app::actions::export_opml);
 

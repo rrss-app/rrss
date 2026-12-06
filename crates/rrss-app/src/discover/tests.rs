@@ -469,3 +469,26 @@ fn redirects_allow_site_aliases_and_upgrades_but_never_downgrades_or_other_hosts
         );
     }
 }
+
+#[test]
+fn normalize_input_defaults_bare_domains_to_https_and_rejects_other_schemes() {
+    assert_eq!(
+        normalize_input("journal.example").unwrap(),
+        "https://journal.example/"
+    );
+    assert_eq!(
+        normalize_input("journal.example/blog?utm_source=x").unwrap(),
+        "https://journal.example/blog"
+    );
+    assert_eq!(
+        normalize_input("journal.example:8443/rss").unwrap(),
+        "https://journal.example:8443/rss"
+    );
+    assert_eq!(
+        normalize_input("http://journal.example/feed").unwrap(),
+        "http://journal.example/feed"
+    );
+    for invalid in ["", "   ", "ftp://journal.example/rss", "javascript:alert(1)", "mailto:a@journal.example"] {
+        assert_eq!(normalize_input(invalid).unwrap_err(), Error::PageUnavailable, "{invalid}");
+    }
+}

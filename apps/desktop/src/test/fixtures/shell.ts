@@ -2,7 +2,7 @@ import { act } from "react";
 import { vi } from "vitest";
 import type { FocusPage } from "../../lib/api";
 import type { ApiStub } from "../api";
-import { aiPageFixture, bindingsFixture, modelPoolFixture } from "./settings";
+import { aiPageFixture, bindingsFixture, modelPoolFixture, rulesPageFixture } from "./settings";
 import { TWO_ARTICLE_PAGE, readerView, translationReply } from "./reader";
 import { createSettingsSchema } from "../../settings/registry";
 
@@ -67,4 +67,7 @@ export function handleReaderReads(stub: ApiStub) {
   stub.handle("feedCounts", () => ({ total: 0, feeds: [], folders: [] }));
   // 文末相关阅读：默认没有（同没有向量时一样），整块不出现。
   stub.handle("relatedArticles", () => []);
+  // 焦点页的起步清单从规则预设与模型连接推出完成状态。
+  stub.handle("rules", () => rulesPageFixture({ presets: [] }));
+  stub.handle("ai", () => aiPageFixture());
 }

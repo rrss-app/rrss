@@ -1,9 +1,9 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "./Icon";
 import { BrandMark } from "./BrandMark";
 import { useTranslation } from "../i18n";
 
-export function AboutOverlay({ onClose, style }: { onClose: () => void; style?: CSSProperties }) {
+export function AboutOverlay({ onClose, style, children }: { onClose: () => void; style?: CSSProperties; children?: ReactNode }) {
   const { t } = useTranslation("shell");
   return (
     <div className="overlay center" style={style}>
@@ -23,6 +23,7 @@ export function AboutOverlay({ onClose, style }: { onClose: () => void; style?: 
           <li><Icon name="keyboard" size={14} />{t("about.factKeys")}</li>
         </ul>
         <p className="muted about-license">{t("about.license")}</p>
+        {children}
         <div className="row about-actions">
           <button type="button" className="btn" onClick={onClose}>
             {t("about.close")}

@@ -91,6 +91,22 @@ impl Scheduler {
         Ok(views::AddFeedResult { id, notice })
     }
 
+    /// Import an OPML file, then wake the due scan: new rows are due at once,
+    /// so the first fetch starts now instead of at the next scheduled wake.
+    pub async fn import_opml(&self, xml: String) -> Result<views::OpmlImportView> {
+        let report = self
+            .shared
+            .work
+            .scope(crate::jobs::spawn_db(self.shared.path.clone(), move |conn| {
+                crate::actions::import_opml(conn, &xml)
+            }))
+            .await?;
+        if report.imported > 0 {
+            self.reschedule();
+        }
+        Ok(report.into())
+    }
+
     /// Enable automatic feed polling and ranking. Workers hold only the run's internal state.
     pub fn start_polling(&self) {
         self.start_polling_with_interval(Duration::from_secs(15 * 60));

@@ -110,6 +110,28 @@ const DEFS: &[Def] = &[
         affects_pi: false,
         write: None,
     },
+    // First-run guidance on the empty focus page: the checklist can be hidden
+    // (and reopened from About); the one-time focus tip shows until dismissed.
+    Def {
+        id: "setup_checklist_hidden",
+        domain: SettingDomain::Reader,
+        level: SettingLevel::L0,
+        kind: Kind::Bool,
+        default: "0",
+        apply: SettingApply::Immediate,
+        affects_pi: false,
+        write: None,
+    },
+    Def {
+        id: "focus_first_tip",
+        domain: SettingDomain::Reader,
+        level: SettingLevel::L0,
+        kind: Kind::Bool,
+        default: "1",
+        apply: SettingApply::Immediate,
+        affects_pi: false,
+        write: None,
+    },
     Def {
         id: rrss_core::vector_space::ALLOW_MODEL_CHANGE,
         domain: SettingDomain::Model,

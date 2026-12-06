@@ -106,6 +106,9 @@ pub struct PresetView {
     pub rule_count: i64,
     pub enabled_count: i64,
     pub installed: bool,
+    // Pack default polarity: "like" packs boost, "dislike" packs lower or hide.
+    #[ts(type = "'like' | 'dislike'")]
+    pub polarity: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

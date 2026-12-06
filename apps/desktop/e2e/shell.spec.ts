@@ -232,7 +232,7 @@ test.describe("desktop shell", () => {
     await page.getByRole("button", { name: "日报", exact: true }).click();
     await expect(page.getByRole("heading", { name: "今日三条主线" })).toBeVisible();
     await page.getByRole("button", { name: "设置" }).click();
-    await expect(page.getByPlaceholder("粘贴订阅地址，例如 https://example.com/feed.xml")).toBeVisible();
+    await expect(page.locator("#subscribe-url")).toBeVisible();
     await page.getByRole("button", { name: "返回" }).click();
     await expect(page.getByRole("button", { name: "生成本期" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "今日三条主线" })).toBeVisible();

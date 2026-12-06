@@ -303,4 +303,21 @@ describe("useModalFocus", () => {
     expect(host.querySelector("[data-settings-back]")).not.toBe(document.activeElement);
     menu.remove();
   });
+
+  it("keeps focus inside a portaled floating menu opened from an active dialog", () => {
+    const host = mount(<Fixture layers={["settings"]} activeId="settings" />);
+    const menu = document.createElement("div");
+    menu.setAttribute("data-floating-menu", "");
+    const option = document.createElement("button");
+    option.type = "button";
+    option.textContent = "Option";
+    menu.append(option);
+    document.body.append(menu);
+    act(() => {
+      option.focus();
+    });
+    expect(document.activeElement).toBe(option);
+    expect(host.querySelector("[data-settings-back]")).not.toBe(document.activeElement);
+    menu.remove();
+  });
 });

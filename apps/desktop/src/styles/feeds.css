@@ -212,3 +212,87 @@
   font-size: 13px; color: var(--text-muted);
 }
 .feeds-hidden:hover { background: var(--tint-hover); color: var(--text); }
+
+/* ---------- 添加订阅面板（空焦点页就地 / 弹层） ---------- */
+/* 细线分隔、不套卡片；空焦点页用大号输入框。 */
+.add-feed { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.add-feed input:not([type="checkbox"]):focus { outline: none; }
+.add-feed .link-btn { padding: 0; text-decoration: none; white-space: nowrap; }
+.add-feed .link-btn:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
+.add-feed-finder { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.add-feed-field { position: relative; flex: 1 1 180px; min-width: 0; display: flex; align-items: center; }
+.add-feed-field > .icon { position: absolute; left: 11px; color: var(--text-faint); pointer-events: none; }
+.add-feed-field > input { width: 100%; padding-left: 34px; }
+.add-feed[data-variant="page"] .add-feed-field > .icon { left: 14px; }
+.add-feed[data-variant="page"] .add-feed-field > input { min-height: 46px; padding-left: 42px; font-size: 15px; }
+.add-feed[data-variant="page"] .add-feed-finder > .btn { min-height: 46px; padding: 0 22px; font-size: 14px; }
+.add-feed-alt { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) 6px; font-size: 13px; color: var(--text-muted); }
+.add-feed-fine { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-faint); }
+.add-feed-finding {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) 10px;
+  padding: 14px 0; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2);
+}
+.add-feed-finding b { color: var(--text); font-weight: 600; }
+.add-feed-finding > span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.add-feed-finding > .icon { color: var(--accent); }
+.add-feed-note { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4) 0; border-block: 1px solid var(--border); }
+.add-feed[data-variant="dialog"] .add-feed-note { border-bottom: 0; padding-bottom: var(--space-1); }
+.add-feed-note-icon {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px;
+  border-radius: var(--radius-pill); color: var(--accent); background: var(--accent-tint);
+}
+.add-feed-note[data-tone="warn"] .add-feed-note-icon { color: var(--warn); background: var(--warn-tint); }
+.add-feed-note-icon > .icon { color: inherit; }
+.add-feed-note-text { flex: 1; min-width: 0; }
+.add-feed-note-text strong { display: block; font: 600 16px/1.5 var(--font-read); }
+.add-feed-note-text p { margin: var(--space-1) 0 0; max-width: 40em; font-size: 13px; line-height: 1.7; color: var(--text-2); overflow-wrap: anywhere; }
+.add-feed-note-actions { display: flex; flex-wrap: wrap; gap: var(--space-1) 18px; margin-top: var(--space-2); font-size: 13px; }
+.add-feed-note-actions:empty { display: none; }
+.add-feed-found { display: flex; flex-direction: column; }
+.add-feed-found > .add-feed-fine { padding-top: var(--space-3); }
+.add-feed-found-head {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px;
+  padding: 14px 0 10px; border-bottom: 1px solid var(--border-strong); font-size: 13px; color: var(--text-2);
+}
+.add-feed-found-head b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.add-feed-found-head small { font-size: 12px; color: var(--text-muted); }
+.add-feed-cands { list-style: none; margin: 0; padding: 0; }
+.add-feed-cand {
+  display: grid; grid-template-columns: 16px 30px minmax(0, 1fr); gap: 0 var(--space-3); align-items: start;
+  padding: 14px 0; border-bottom: 1px solid var(--border); cursor: pointer;
+}
+.add-feed-cand > input { margin-top: 7px; }
+.add-feed-cand > .source-avatar { font-family: var(--font-read); border-radius: var(--radius); }
+.add-feed-cand-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.add-feed-cand-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); font: 600 16px/1.45 var(--font-read); color: var(--text); overflow-wrap: anywhere; }
+.add-feed-kind {
+  padding: 2px 5px; border-radius: 3px; background: var(--surface-sunken); color: var(--text-muted);
+  font: 600 10px/1.2 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase;
+}
+.add-feed-subscribed { display: inline-flex; align-items: center; gap: 3px; font: 500 12px var(--font-ui); color: var(--focus); }
+.add-feed-subscribed > .icon { color: inherit; }
+.add-feed-cand-meta { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.add-feed-samples {
+  display: flex; flex-direction: column; margin-top: 6px; padding-left: 10px;
+  border-left: 2px solid var(--border); font-size: 13px; line-height: 1.65; color: var(--text-2); overflow-wrap: anywhere;
+}
+.add-feed-cand[data-subscribed] { cursor: default; }
+.add-feed-cand[data-subscribed] .add-feed-cand-title { color: var(--text-muted); }
+.add-feed-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) 10px; padding-top: 14px; }
+.add-feed-folder { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.add-feed-folder-name { width: 160px; max-width: 100%; }
+.add-feed-spacer { flex: 1; }
+.add-feed-problem { padding: var(--space-3) 0; border-block: 1px solid var(--border); font-size: 13px; line-height: 1.65; color: var(--text-2); }
+.add-feed-problem p { display: flex; align-items: center; gap: 6px; margin: 0; }
+.add-feed-problem p > .icon { color: var(--warn); }
+.add-feed-problem ul { margin: var(--space-1) 0 0; padding-left: 20px; overflow-wrap: anywhere; }
+.settings-dialog.add-feed-dialog { width: min(620px, 100%); max-height: min(720px, calc(100% - 32px)); overflow: hidden; }
+.add-feed-dialog-head { display: flex; align-items: center; flex: none; gap: var(--space-3); }
+.add-feed-dialog-head h3 { flex: 1; min-width: 0; }
+.add-feed-dialog-head .icon-btn {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted);
+}
+.add-feed-dialog-head .icon-btn:hover { background: var(--tint-hover); color: var(--text); }
+/* 头部固定，内容区独立滚动；左右留 6px 再负外边距拉回，避免输入框聚焦光晕被滚动区裁切。 */
+.add-feed-dialog-body { flex: 1; min-height: 0; overflow: auto; margin-inline: -6px; padding: 2px 6px; }

@@ -10,9 +10,9 @@ import type { FeedsSession } from "../features/feeds";
 
 /** One subscription in the root; merge bursts and preserve drafts owned by settings. */
 export function useFeedUpdates(queries: QueryClient, focus: FocusSession, column: FocusSession,
-  feeds: FeedsSession, columnOpen: boolean, notify: (notice: FocusNotice) => void) {
-  const latest = useRef({ columnOpen, notify });
-  latest.current = { columnOpen, notify };
+  feeds: FeedsSession, columnOpen: boolean, notify: (notice: FocusNotice) => void, onPauseChange?: (paused: boolean) => void) {
+  const latest = useRef({ columnOpen, notify, onPauseChange });
+  latest.current = { columnOpen, notify, onPauseChange };
   useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
@@ -37,6 +37,7 @@ export function useFeedUpdates(queries: QueryClient, focus: FocusSession, column
       // Codes identify the pause; the same reason is announced once.
       const reason = snapshot.feed_pause ? snapshot.feed_pause.code : null;
       if (snapshot.feed_pause && reason !== pause) latest.current.notify({ message: formatError(snapshot.feed_pause) });
+      if ((reason !== null) !== (pause !== null)) latest.current.onPauseChange?.(reason !== null);
       pause = reason;
     };
     const readStatus = async (restarted = false) => {

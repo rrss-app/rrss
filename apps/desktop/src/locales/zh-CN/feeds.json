@@ -196,5 +196,87 @@
       "other": "源返回 {{status}}"
     }
   },
-  "manualFeed": "手动收录"
+  "manualFeed": "手动收录",
+  "addFeed": {
+    "title": "添加订阅",
+    "close": "关闭",
+    "urlAria": "网站或 feed 地址",
+    "urlPlaceholder": "网站、博客或 feed 地址",
+    "find": "查找订阅",
+    "privacy": "查找只访问你输入的网站和它声明的 feed 地址。",
+    "searching": "正在查找 <b>{{host}}</b>",
+    "cancel": "取消",
+    "cancelled": "已取消查找。",
+    "subscribe": "订阅",
+    "subscribeMany": "订阅 {{count}} 个",
+    "found": {
+      "direct": "这个地址本身就是 feed",
+      "directHint": "确认后订阅",
+      "count_other": "在 <b>{{host}}</b> 找到 {{count}} 个 feed",
+      "firstHint": "第一个通常是全站文章",
+      "listAria": "候选订阅",
+      "updated": "最近更新 {{time}}",
+      "entries_other": "最近 {{count}} 篇",
+      "subscribed": "已订阅",
+      "allSubscribed": "这些都已经订阅了。"
+    },
+    "folder": {
+      "label": "放进",
+      "aria": "放进文件夹",
+      "none": "不放文件夹",
+      "new": "新建文件夹…",
+      "nameAria": "新文件夹名称",
+      "namePlaceholder": "文件夹名称",
+      "defaultName": "新文件夹"
+    },
+    "outcome": {
+      "retry": "重试",
+      "networkSettings": "网络设置",
+      "openInBrowser": "在浏览器打开",
+      "rsshubDocs": "打开 RSSHub 路由文档",
+      "page_unavailable": {
+        "title": "页面打不开",
+        "body": "检查地址拼写和网络连接。需要代理时，在「设置 → 高级」的网络一节里配置。"
+      },
+      "site_protection": {
+        "title": "站点拦下了访问",
+        "body": "这个站点开着访问防护（例如人机验证），RRSS 不绕过防护。可以在浏览器里打开它，找到 RSS 链接后粘贴过来。"
+      },
+      "no_feed": {
+        "title": "没有找到可订阅的 feed",
+        "body": "页面没有声明 feed，常见路径（/feed、/rss、/atom.xml 等）也没有。可以在网站上找 RSS 图标或「订阅」链接，复制地址粘贴过来；没有 feed 的站点可以通过 RSSHub 等桥接服务订阅。"
+      },
+      "rsshub_available": {
+        "title": "这个站点没有公开的 feed",
+        "body": "你配置的 RSSHub 实例也许能为它生成 feed。RRSS 不替你猜路由：在 RSSHub 文档里找到对应路由，把生成的地址粘贴到上面。"
+      },
+      "failed": {
+        "title": "查找没有完成"
+      }
+    },
+    "done": {
+      "fetching": "已订阅「{{title}}」，正在首次抓取",
+      "fetchingMany": "已订阅「{{title}}」等 {{count}} 个源，正在首次抓取",
+      "offline": "已订阅「{{title}}」，网络不可用，联网后开始抓取",
+      "offlineMany": "已订阅「{{title}}」等 {{count}} 个源，网络不可用，联网后开始抓取",
+      "deferred": "已订阅「{{title}}」，{{reason}}",
+      "deferredMany": "已订阅「{{title}}」等 {{count}} 个源，{{reason}}",
+      "not_scheduled": "已订阅「{{title}}」，但没有安排抓取：{{reason}}",
+      "not_scheduledMany": "已订阅「{{title}}」等 {{count}} 个源，但没有安排抓取：{{reason}}"
+    },
+    "failed": {
+      "title_other": "{{count}} 个没订阅上：",
+      "folder": "已订阅，但没能放进文件夹：{{reason}}"
+    },
+    "opml": {
+      "lead": "从别的阅读器搬过来？",
+      "import": "导入 OPML 文件",
+      "folders_other": "、{{count}} 个文件夹",
+      "done_other": "已导入 {{count}} 个源{{foldersPart}}，正在首次抓取",
+      "doneSkipped_other": "已导入 {{count}} 个源{{foldersPart}}，跳过 {{skipped}} 个已订阅的地址，正在首次抓取",
+      "nothing": "没有新的源可导入：{{skipped}} 个地址都已订阅",
+      "empty": "这个 OPML 文件里没有可导入的订阅",
+      "failed": "导入 OPML 失败：{{reason}}"
+    }
+  }
 }

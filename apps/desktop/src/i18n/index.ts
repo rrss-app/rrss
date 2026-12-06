@@ -82,12 +82,26 @@ export function resolveLanguage(setting: string, system: readonly string[]): str
 }
 
 let languageSetting = "system";
+let languageChoice = "system";
+const choiceListeners = new Set<() => void>();
 /** 设置里的原值（`system` / `zh-CN` / `en`），给语言切换控件显示当前选择。 */
 export const uiLanguageSetting = (): string => languageSetting;
+/** 界面切换控件当前选中的值（包含临时的伪本地化 `en-XA`）。 */
+export const uiLanguageChoice = (): string => languageChoice;
+/** 订阅语言选择变化，让设置页与空库页底的切换器保持同步。 */
+export function subscribeUiLanguageChoice(listener: () => void): () => void {
+  choiceListeners.add(listener);
+  return () => { choiceListeners.delete(listener); };
+}
 
 /** 切到解析出的语言；还没有语言包的语言先留在源语言。伪本地化 `en-XA` 第一次用到时才从英文包生成。 */
 export function applyLanguage(language: string, setting = languageSetting): Promise<unknown> {
   languageSetting = setting;
+  const nextChoice = language === PSEUDO_LANGUAGE ? PSEUDO_LANGUAGE : setting;
+  if (nextChoice !== languageChoice) {
+    languageChoice = nextChoice;
+    choiceListeners.forEach((listener) => listener());
+  }
   if (language === PSEUDO_LANGUAGE) {
     if (!i18n.hasResourceBundle(PSEUDO_LANGUAGE, "common")) {
       for (const [ns, bundle] of Object.entries(resources.en)) i18n.addResourceBundle(PSEUDO_LANGUAGE, ns, pseudoTree(bundle));
