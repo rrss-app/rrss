@@ -35,7 +35,12 @@ pub enum Block {
     #[serde(rename = "pre")]
     CodeBlock { lang: Option<String>, text: String },
     #[serde(rename = "img")]
-    Image { src: String, alt: String },
+    Image {
+        src: String,
+        alt: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caption: Vec<Inline>,
+    },
     #[serde(rename = "q")]
     Quote { inlines: Vec<Inline> },
     #[serde(rename = "table")]

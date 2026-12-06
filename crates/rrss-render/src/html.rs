@@ -153,8 +153,14 @@ fn walk(html: &str, table_candidates: &[bool], code_languages: &[Option<String>]
         div_depth: 0,
         table_depth: 0,
         table_candidates: table_candidates.iter(),
+        figure_stack: Vec::new(),
+        in_figcaption: false,
     };
     p.parse();
+    p.finish_figcaption();
+    while !p.figure_stack.is_empty() {
+        p.close_figure();
+    }
     p.flush_pending_list_item();
     p.flush_paragraph();
     p.blocks
@@ -163,6 +169,12 @@ fn walk(html: &str, table_candidates: &[bool], code_languages: &[Option<String>]
 enum ListKind {
     Ul,
     Ol { next: u32 },
+}
+
+#[derive(Default)]
+struct FigureState {
+    last_image: Option<usize>,
+    caption: Vec<Inline>,
 }
 
 struct Parser<'a> {
@@ -182,6 +194,8 @@ struct Parser<'a> {
     div_depth: u32,
     table_depth: usize,
     table_candidates: std::slice::Iter<'a, bool>,
+    figure_stack: Vec<FigureState>,
+    in_figcaption: bool,
 }
 
 struct InlineFrame {
@@ -261,23 +275,39 @@ impl<'a> Parser<'a> {
             }
             (true, "table") => self.table_depth = self.table_depth.saturating_sub(1),
             (false, "p") => {
-                self.flush_paragraph();
-                self.in_p = true;
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    self.flush_paragraph();
+                    self.in_p = true;
+                }
             }
             (true, "p") => {
-                self.flush_paragraph();
-                self.in_p = false;
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    self.flush_paragraph();
+                    self.in_p = false;
+                }
             }
             (false, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
-                self.flush_paragraph();
-                self.heading = Some(name.as_bytes()[1] - b'0');
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    self.flush_paragraph();
+                    self.heading = Some(name.as_bytes()[1] - b'0');
+                }
             }
             (true, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
-                let level = self.heading.take().unwrap_or(2);
-                let mut inlines = self.take_inlines();
-                strip_heading_anchors(&mut inlines);
-                if !inlines_empty(&inlines) {
-                    self.blocks.push(Block::Heading { level, inlines });
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    let level = self.heading.take().unwrap_or(2);
+                    let mut inlines = self.take_inlines();
+                    strip_heading_anchors(&mut inlines);
+                    if !inlines_empty(&inlines) {
+                        self.blocks.push(Block::Heading { level, inlines });
+                    }
                 }
             }
             (false, "ul") => {
@@ -313,32 +343,75 @@ impl<'a> Parser<'a> {
                 self.blocks.push(Block::CodeBlock { lang, text });
             }
             (false, "blockquote") => {
-                self.flush_paragraph();
-                self.in_quote = true;
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    self.flush_paragraph();
+                    self.in_quote = true;
+                }
             }
             (true, "blockquote") => {
-                let inlines = self.take_inlines();
-                if !inlines_empty(&inlines) {
-                    self.blocks.push(Block::Quote { inlines });
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    let inlines = self.take_inlines();
+                    if !inlines_empty(&inlines) {
+                        self.blocks.push(Block::Quote { inlines });
+                    }
+                    self.in_quote = false;
                 }
-                self.in_quote = false;
             }
             (false, "img") => {
+                if !self.in_figcaption {
+                    self.flush_paragraph();
+                }
                 let src = attr(raw, "src").unwrap_or_default();
                 let alt = attr(raw, "alt").unwrap_or_default();
                 if !src.is_empty() {
-                    self.blocks.push(Block::Image { src, alt });
+                    self.blocks.push(Block::Image {
+                        src,
+                        alt,
+                        caption: Vec::new(),
+                    });
+                    if let Some(fig) = self.figure_stack.last_mut() {
+                        fig.last_image = Some(self.blocks.len() - 1);
+                    }
                 }
             }
-            (false, "hr") => self.blocks.push(Block::Rule),
+            (false, "figure") => {
+                self.finish_figcaption();
+                self.flush_pending_list_item();
+                self.figure_stack.push(FigureState::default());
+            }
+            (true, "figure") => self.close_figure(),
+            (false, "figcaption") => {
+                if !self.in_figcaption {
+                    self.flush_pending_list_item();
+                    self.in_figcaption = true;
+                }
+            }
+            (true, "figcaption") => self.finish_figcaption(),
+            (false, "hr") => {
+                if !self.in_figcaption {
+                    self.blocks.push(Block::Rule);
+                }
+            }
             (false, "br") => self.push_break(),
             (false, "div") => {
-                self.flush_paragraph();
-                self.div_depth = self.div_depth.saturating_add(1);
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    self.flush_paragraph();
+                    self.div_depth = self.div_depth.saturating_add(1);
+                }
             }
             (true, "div") => {
-                self.flush_paragraph();
-                self.div_depth = self.div_depth.saturating_sub(1);
+                if self.in_figcaption {
+                    self.push_collapsed_space();
+                } else {
+                    self.flush_paragraph();
+                    self.div_depth = self.div_depth.saturating_sub(1);
+                }
             }
             (false, "a") => {
                 if let Some(href) = attr(raw, "href") {
@@ -448,10 +521,11 @@ impl<'a> Parser<'a> {
             || self.in_quote
             || self.in_p
             || self.div_depth > 0
+            || self.in_figcaption
     }
 
     fn can_split_paragraph(&self) -> bool {
-        self.heading.is_none() && !self.in_pre && self.list_kind.is_empty()
+        self.heading.is_none() && !self.in_pre && self.list_kind.is_empty() && !self.in_figcaption
     }
 
     fn push_collapsed_space(&mut self) {
@@ -480,6 +554,12 @@ impl<'a> Parser<'a> {
 
     fn push_break(&mut self) {
         if self.inlines.is_empty() {
+            return;
+        }
+        if self.in_figcaption {
+            if !matches!(self.inlines.last(), Some(Inline::HardBreak)) {
+                self.inlines.push(Inline::HardBreak);
+            }
             return;
         }
         if matches!(self.inlines.last(), Some(Inline::HardBreak)) {
@@ -548,8 +628,46 @@ impl<'a> Parser<'a> {
         });
     }
 
+    fn finish_figcaption(&mut self) {
+        if !self.in_figcaption {
+            return;
+        }
+        self.in_figcaption = false;
+        let mut caption = self.take_inlines();
+        trim_inlines(&mut caption);
+        if inlines_empty(&caption) {
+            return;
+        }
+        if let Some(fig) = self.figure_stack.last_mut() {
+            append_caption(&mut fig.caption, caption);
+        } else {
+            self.blocks.push(Block::Paragraph { inlines: caption });
+        }
+    }
+
+    fn close_figure(&mut self) {
+        self.finish_figcaption();
+        self.flush_pending_list_item();
+        let Some(fig) = self.figure_stack.pop() else {
+            return;
+        };
+        if fig.caption.is_empty() {
+            return;
+        }
+        if let Some(idx) = fig.last_image
+            && let Some(Block::Image { caption, .. }) = self.blocks.get_mut(idx)
+        {
+            append_caption(caption, fig.caption);
+        } else {
+            self.blocks.push(Block::Paragraph {
+                inlines: fig.caption,
+            });
+        }
+    }
+
     fn flush_paragraph(&mut self) {
-        if self.heading.is_some() || self.in_pre || !self.list_kind.is_empty() {
+        if self.heading.is_some() || self.in_pre || !self.list_kind.is_empty() || self.in_figcaption
+        {
             return;
         }
         let inlines = self.take_inlines();
@@ -562,6 +680,83 @@ impl<'a> Parser<'a> {
             self.blocks.push(Block::Paragraph { inlines });
         }
     }
+}
+
+fn append_caption(target: &mut Vec<Inline>, extra: Vec<Inline>) {
+    if extra.is_empty() {
+        return;
+    }
+    if !target.is_empty() {
+        target.push(Inline::text(" "));
+    }
+    target.extend(extra);
+}
+
+fn trim_inlines(inlines: &mut Vec<Inline>) {
+    fn trim_start(nodes: &mut Vec<Inline>) -> bool {
+        while let Some(first) = nodes.first_mut() {
+            match first {
+                Inline::Text { text } => {
+                    let trimmed = text.trim_start();
+                    if trimmed.is_empty() {
+                        nodes.remove(0);
+                    } else {
+                        if trimmed.len() != text.len() {
+                            *text = trimmed.to_string();
+                        }
+                        return true;
+                    }
+                }
+                Inline::HardBreak => {
+                    nodes.remove(0);
+                }
+                Inline::Strong { children }
+                | Inline::Emphasis { children }
+                | Inline::Styled { children, .. }
+                | Inline::Link { children, .. } => {
+                    if trim_start(children) {
+                        return true;
+                    }
+                    nodes.remove(0);
+                }
+                Inline::Code { .. } => return true,
+            }
+        }
+        false
+    }
+    fn trim_end(nodes: &mut Vec<Inline>) -> bool {
+        while let Some(last) = nodes.last_mut() {
+            match last {
+                Inline::Text { text } => {
+                    let trimmed = text.trim_end();
+                    if trimmed.is_empty() {
+                        nodes.pop();
+                    } else {
+                        if trimmed.len() != text.len() {
+                            *text = trimmed.to_string();
+                        }
+                        return true;
+                    }
+                }
+                Inline::HardBreak => {
+                    nodes.pop();
+                }
+                Inline::Strong { children }
+                | Inline::Emphasis { children }
+                | Inline::Styled { children, .. }
+                | Inline::Link { children, .. } => {
+                    if trim_end(children) {
+                        return true;
+                    }
+                    nodes.pop();
+                }
+                Inline::Code { .. } => return true,
+            }
+        }
+        false
+    }
+    trim_start(inlines);
+    trim_end(inlines);
 }
 
 fn table_inline_tag(name: &str) -> bool {
@@ -1043,6 +1238,99 @@ mod tests {
         assert!(!items[0].1, "li wrap is space: {items:?}");
         assert_eq!(items[1].0, "baz qux");
         assert!(items[1].1, "li <br> stays: {items:?}");
+    }
+
+    #[test]
+    fn figcaption_attaches_to_image_and_does_not_merge_into_body() {
+        // RSSHub renders paragraphs without <p>, so body text follows </figure> directly.
+        let paragraphs = |blocks: &[Block]| -> Vec<String> {
+            blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::Paragraph { inlines } => {
+                        Some(crate::inlines_to_plain(inlines).trim().to_string())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        for after in [
+            "Body starts here.<br><br>Second.",
+            "<p>Body starts here.</p><p>Second.</p>",
+        ] {
+            let html = format!(
+                "<figure><img src=\"https://img.example/a.jpg\" alt=\"A lock\">\
+                 <figcaption> Credit Line</figcaption></figure>{after}"
+            );
+            let blocks = html_to_blocks(&html, None);
+            assert!(
+                matches!(
+                    &blocks[0],
+                    Block::Image { alt, caption, .. }
+                        if alt == "A lock" && crate::inlines_to_plain(caption) == "Credit Line"
+                ),
+                "{blocks:?}"
+            );
+            assert_eq!(
+                paragraphs(&blocks),
+                ["Body starts here.", "Second."],
+                "{after}"
+            );
+        }
+        // Text before a figure or bare <img> stays before its image.
+        for html in [
+            "Intro<figure><img src=\"https://img.example/a.jpg\"></figure>",
+            "<p>Intro<img src=\"https://img.example/a.jpg\">Outro</p>",
+        ] {
+            let blocks = html_to_blocks(html, None);
+            assert!(matches!(&blocks[0], Block::Paragraph { .. }), "{blocks:?}");
+            assert!(matches!(&blocks[1], Block::Image { .. }), "{blocks:?}");
+        }
+    }
+
+    #[test]
+    fn figcaption_handles_order_nested_markup_galleries_and_non_image_figures() {
+        // Caption before image + nested <p>, <a>, <em>.
+        let before = html_to_blocks(
+            "<figure><figcaption><p>Photo by <a href=\"https://ex.test/a\">Alice</a> / <em>Press</em></p></figcaption>\
+             <a href=\"https://ex.test/full\"><img src=\"https://img.example/1.jpg\" alt=\"Alt\"></a></figure>",
+            None,
+        );
+        assert_eq!(before.len(), 1, "{before:?}");
+        let Block::Image { alt, caption, .. } = &before[0] else {
+            panic!("expected image, got {before:?}");
+        };
+        assert_eq!(alt, "Alt");
+        assert_eq!(crate::inlines_to_plain(caption), "Photo by Alice / Press");
+        assert!(
+            caption
+                .iter()
+                .any(|n| matches!(n, Inline::Link { href, .. } if href == "https://ex.test/a")),
+            "{caption:?}"
+        );
+
+        // Multi-image gallery attaches caption to the last image.
+        let gallery = html_to_blocks(
+            "<figure><img src=\"https://img.example/1.jpg\"><img src=\"https://img.example/2.jpg\">\
+             <figcaption>Gallery note</figcaption></figure>",
+            None,
+        );
+        assert_eq!(gallery.len(), 2, "{gallery:?}");
+        assert!(matches!(&gallery[0], Block::Image { caption, .. } if caption.is_empty()));
+        assert!(
+            matches!(&gallery[1], Block::Image { caption, .. } if crate::inlines_to_plain(caption) == "Gallery note")
+        );
+
+        // Non-image figure keeps caption as a fallback paragraph.
+        let quote_fig = html_to_blocks(
+            "<figure><blockquote>Quoted line.</blockquote><figcaption>— Author</figcaption></figure>",
+            None,
+        );
+        assert_eq!(quote_fig.len(), 2, "{quote_fig:?}");
+        assert!(matches!(&quote_fig[0], Block::Quote { .. }));
+        assert!(
+            matches!(&quote_fig[1], Block::Paragraph { inlines } if crate::inlines_to_plain(inlines) == "— Author")
+        );
     }
 
     #[test]

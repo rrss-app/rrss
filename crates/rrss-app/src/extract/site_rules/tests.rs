@@ -180,7 +180,6 @@ fn offline_report_has_three_plain_paragraphs_and_leaves_database_untouched() {
             "Second selected paragraph.",
             "Third selected paragraph.",
             "Fourth selected paragraph.",
-            "Local image",
         ]
         .join("\n\n")
         .chars()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDocument } from "./blockIr";
+import { mergeDocumentPatches, parseDocument } from "./blockIr";
 
 describe("block IR entry validation", () => {
   it("drops unknown or malformed nodes and keeps the rest", () => {
@@ -58,5 +58,32 @@ describe("block IR entry validation", () => {
     expect(parseDocument(raw)).toBe(first);
     expect(parseDocument(first)).toBe(first);
     expect(parseDocument({ ...raw })).not.toBe(first);
+  });
+
+  it("validates optional image captions in documents and translation patches", () => {
+    const doc = parseDocument({
+      v: 1,
+      blocks: [
+        { t: "img", src: "https://cdn.example/a.jpg", alt: "Alt" },
+        { t: "img", src: "https://cdn.example/b.jpg", alt: "Alt", caption: [{ t: "t", text: "Photo: " }, { t: "e", children: [{ t: "t", text: "Press" }] }] },
+        { t: "img", src: "https://cdn.example/c.jpg", alt: "Alt", caption: "bad" },
+      ],
+    });
+    expect(doc.blocks).toEqual([
+      { t: "img", src: "https://cdn.example/a.jpg", alt: "Alt" },
+      { t: "img", src: "https://cdn.example/b.jpg", alt: "Alt", caption: [{ t: "t", text: "Photo: " }, { t: "e", children: [{ t: "t", text: "Press" }] }] },
+      { t: "img", src: "https://cdn.example/c.jpg", alt: "Alt" },
+    ]);
+    const patched = mergeDocumentPatches(doc, [{
+      index: 1,
+      ir: { t: "img", src: "https://cdn.example/b.jpg", alt: "Alt", caption: [{ t: "t", text: "Photo translated" }] },
+    }]);
+    expect(patched.blocks[1]).toEqual({
+      t: "img", src: "https://cdn.example/b.jpg", alt: "Alt", caption: [{ t: "t", text: "Photo translated" }],
+    });
+    expect(() => mergeDocumentPatches(doc, [{
+      index: 1,
+      ir: { t: "img", src: "https://cdn.example/b.jpg", alt: "Alt", caption: "invalid" },
+    }])).toThrow();
   });
 });

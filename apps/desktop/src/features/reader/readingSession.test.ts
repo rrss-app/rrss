@@ -91,12 +91,14 @@ describe("visible IR text and default reading speeds", () => {
   it("counts Unicode code points without whitespace or URLs, including nested inline text", () => {
     const blocks: Block[] = [
       { t: "p", inlines: [{ t: "t", text: "中 文 \n" }, { t: "s", children: [{ t: "a", href: "https://example.test", children: [{ t: "c", text: "𠀀😀a" }] }] }, { t: "br" }] },
-      { t: "pre", lang: "typescript", text: "a \t b" }, { t: "img", src: "image.jpg", alt: "图 示" },
+      { t: "pre", lang: "typescript", text: "a \t b" }, { t: "img", src: "image.jpg", alt: "ignored_alt", caption: [{ t: "t", text: "图 示" }] },
+      { t: "img", src: "plain.jpg", alt: "ignored_only_alt" },
       { t: "embed", kind: "video", url: "https://example.test", title: "title" }, { t: "hr" },
     ];
     expect(readingBlocks(blocks)).toEqual([
       { id: 0, chars: 5, cjkChars: 3 }, { id: 1, chars: 2, cjkChars: 0 },
-      { id: 2, chars: 2, cjkChars: 2 }, { id: 3, chars: 5, cjkChars: 0 }, { id: 4, chars: 0, cjkChars: 0 },
+      { id: 2, chars: 2, cjkChars: 2 }, { id: 3, chars: 0, cjkChars: 0 },
+      { id: 4, chars: 5, cjkChars: 0 }, { id: 5, chars: 0, cjkChars: 0 },
     ]);
   });
 

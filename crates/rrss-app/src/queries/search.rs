@@ -80,6 +80,7 @@ pub fn search_hit_blocks(
             | Block::Paragraph { inlines }
             | Block::ListItem { inlines, .. }
             | Block::Quote { inlines } => inlines_to_plain(inlines),
+            Block::Image { caption, .. } if !caption.is_empty() => inlines_to_plain(caption),
             Block::CodeBlock { text, .. } => text.clone(),
             Block::Table { .. } => rrss_render::block_plain(block),
             Block::Image { .. } | Block::Embed { .. } | Block::Rule => continue,
@@ -163,6 +164,7 @@ mod tests {
             Block::Image {
                 src: "https://search.test/a.png".into(),
                 alt: "needle ignored".into(),
+                caption: vec![],
             },
             Block::Paragraph {
                 inlines: vec![Inline::text("Needle before headings")],
@@ -365,5 +367,29 @@ mod tests {
         assert_eq!(views.len(), 1);
         assert!(views[0].read && views[0].starred && views[0].title_match && views[0].body_match);
         assert_eq!(views[0].snippet, "needle body");
+    }
+
+    #[test]
+    fn hit_blocks_match_visible_image_caption_and_skip_alt() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = db::open_at(&dir.path().join("search.db")).unwrap();
+        let doc = Document::new(vec![
+            Block::Image {
+                src: "https://search.test/a.png".into(),
+                alt: "needle alt".into(),
+                caption: vec![],
+            },
+            Block::Image {
+                src: "https://search.test/b.png".into(),
+                alt: "other".into(),
+                caption: vec![Inline::text("Photo: needle credit")],
+            },
+        ]);
+        let id = seed(&conn, &doc);
+        let result = search_hit_blocks(&conn, id, "needle").unwrap();
+        assert_eq!(result.total, 1);
+        assert_eq!(result.hits.len(), 1);
+        assert_eq!(result.hits[0].block_id, 1);
+        assert_eq!(result.hits[0].text, "Photo: needle credit");
     }
 }

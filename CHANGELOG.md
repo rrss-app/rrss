@@ -14,6 +14,10 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 - Importing an OPML file starts fetching the new feeds right away instead of waiting for the next scheduled refresh.
 
+### Fixed
+
+- Image captions (`<figcaption>`) are now attached to their images instead of running into the following paragraph or appearing as body text, and `<img alt>` is kept for accessibility and load-failure fallbacks instead of being displayed as a visible caption. Image captions also preserve inline links/formatting, support bilingual display alongside the single image, and are re-rendered automatically for existing feed articles when opened.
+
 ## [0.5.2] - 2026-12-02
 
 ### Added

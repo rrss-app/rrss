@@ -127,6 +127,7 @@ function renderBlock(
   readerAppearance = false,
   digest?: DigestDecoration,
   onMediaRef?: (media: MediaRef) => void,
+  alternateCaption?: Inline[],
 ): ReactNode {
   const id = { ...(nested ? {} : { "data-block-id": String(i) }), ...(readerAppearance && latinTypography(block) ? { "data-latin": true } : {}) };
   const key = nested ? undefined : i;
@@ -167,11 +168,25 @@ function renderBlock(
       );
     case "img": {
       const cached = mediaOf(block.src);
+      const caption = block.caption?.length ? block.caption : undefined;
+      const translatedCaption = alternateCaption?.length && (!caption || inlineText(alternateCaption) !== inlineText(caption))
+        ? alternateCaption
+        : undefined;
+      const figcaption = caption || translatedCaption ? (
+        <figcaption data-selection-ignore>
+          {caption ? <span className="reader-figcaption-orig">{renderInlines(caption, onOpenUrl)}</span> : null}
+          {translatedCaption ? <span className="reader-figcaption-tr">{renderInlines(translatedCaption, onOpenUrl)}</span> : null}
+        </figcaption>
+      ) : null;
       if (cached?.href) {
         const src = cached.href;
         if (readerAppearance) return <figure key={key} {...id} className="reader-figure">
           <CachedImage src={src} alt={block.alt} fallback={block.alt || block.src} width={cached.width} height={cached.height} />
-          {block.alt ? <figcaption data-selection-ignore>{block.alt}</figcaption> : null}
+          {figcaption}
+        </figure>;
+        if (figcaption) return <figure key={key} {...id}>
+          <CachedImage src={src} alt={block.alt} fallback={block.alt || block.src} width={cached.width} height={cached.height} />
+          {figcaption}
         </figure>;
         return (
           <p key={key} {...id}>
@@ -182,7 +197,7 @@ function renderBlock(
       return (
         <p key={key} {...id} className="embed">
           <ImageFallback
-            alt={block.alt}
+            alt={block.alt || (caption ? inlineText(caption) : "")}
             src={block.src}
             error={cached?.error ?? ""}
             loading={!!mediaLoading}
@@ -286,7 +301,8 @@ const RenderedBlock = memo(function RenderedBlock({ block, original, alternate, 
   readerAppearance?: boolean;
   digest?: DigestDecoration;
 }) {
-  const draw = (value: Block, nested = false) => renderBlock(value, index, mediaOf, mediaLoading, onOpenUrl, nested, source, onOpenArticle, embedCovers, articleId, readerAppearance, digest, onMediaRef);
+  const draw = (value: Block, nested = false, alternateCaption?: Inline[]) => renderBlock(value, index, mediaOf, mediaLoading, onOpenUrl, nested, source, onOpenArticle, embedCovers, articleId, readerAppearance, digest, onMediaRef, alternateCaption);
+  const alternateCaption = original?.t === "img" && alternate?.t === "img" ? alternate.caption : undefined;
   if (original && alternate && !isSharedBlock(original)) return (
     <div className="block-pair" data-block-id={String(index)} data-heading={readerAppearance && original.t === "h" ? original.level : undefined}>
       <div className="block-orig">{draw(original, true)}</div>
@@ -294,8 +310,8 @@ const RenderedBlock = memo(function RenderedBlock({ block, original, alternate, 
       {note ? <small className="reader-unit-note" data-selection-ignore>{note}</small> : null}
     </div>
   );
-  if (note) return <div className="block-with-note" data-block-id={String(index)}>{draw(block, true)}<small className="reader-unit-note" data-selection-ignore>{note}</small></div>;
-  return draw(original ?? block);
+  if (note) return <div className="block-with-note" data-block-id={String(index)}>{draw(original ?? block, true, alternateCaption)}<small className="reader-unit-note" data-selection-ignore>{note}</small></div>;
+  return draw(original ?? block, false, alternateCaption);
 });
 
 /** 划词条：阅读器用浮层菜单（带图标、夹在正文区）；简报和对话保持固定定位、不夺焦点。 */

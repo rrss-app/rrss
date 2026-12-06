@@ -151,7 +151,10 @@ impl TranslationPlan {
             Block::Heading { inlines, .. }
             | Block::Paragraph { inlines }
             | Block::ListItem { inlines, .. }
-            | Block::Quote { inlines } => {
+            | Block::Quote { inlines }
+            | Block::Image {
+                caption: inlines, ..
+            } => {
                 let (_, wrappers) = inlines_to_tagged(inlines);
                 match strict_inlines(text, &wrappers) {
                     Ok(translated) => *inlines = translated,
@@ -168,7 +171,6 @@ impl TranslationPlan {
                     }
                 }
             }
-            Block::Image { alt, .. } => *alt = text.into(),
             Block::Embed { title, .. } => *title = text.into(),
             _ => return Err(PatchError::TagStructure),
         }
@@ -247,7 +249,10 @@ fn block_source(block: &Block) -> Option<String> {
             let (tagged, _) = inlines_to_tagged(inlines);
             Some(tagged)
         }
-        Block::Image { alt, .. } if !alt.trim().is_empty() => Some(alt.clone()),
+        Block::Image { caption, .. } if !caption.is_empty() => {
+            let (tagged, _) = inlines_to_tagged(caption);
+            Some(tagged)
+        }
         Block::Embed { title, .. } if !title.trim().is_empty() => Some(title.clone()),
         Block::CodeBlock { .. }
         | Block::Image { .. }
@@ -262,11 +267,13 @@ fn apply_block(block: &mut Block, translated: &str) {
         Block::Heading { inlines, .. }
         | Block::Paragraph { inlines }
         | Block::ListItem { inlines, .. }
-        | Block::Quote { inlines } => {
+        | Block::Quote { inlines }
+        | Block::Image {
+            caption: inlines, ..
+        } => {
             let (_, wrappers) = inlines_to_tagged(inlines);
             *inlines = tagged_to_inlines(translated, &wrappers);
         }
-        Block::Image { alt, .. } => *alt = translated.to_string(),
         Block::Embed { title, .. } => *title = translated.to_string(),
         Block::CodeBlock { .. } | Block::Table { .. } | Block::Rule => {}
     }
@@ -720,7 +727,8 @@ mod tests {
             },
             Block::Image {
                 src: "https://image.test".into(),
-                alt: "".into(),
+                alt: "ignored alt".into(),
+                caption: vec![],
             },
             para(vec![Inline::text("last")]),
         ]);
@@ -759,7 +767,14 @@ mod tests {
         let plain = Document::new(vec![
             Block::Image {
                 src: "https://example.test/a.png".into(),
-                alt: "cover".into(),
+                alt: "filename_123".into(),
+                caption: vec![
+                    Inline::text("Photo by "),
+                    Inline::Link {
+                        href: "https://example.test/credit".into(),
+                        children: vec![Inline::text("Alice")],
+                    },
+                ],
             },
             Block::Embed {
                 kind: crate::EmbedKind::Video,
@@ -769,9 +784,24 @@ mod tests {
             },
         ]);
         let plain_plan = TranslationPlan::new("", &plain);
-        match plain_plan.patch(&plain, 0, "封面 <a>").unwrap() {
+        match plain_plan
+            .patch(&plain, 0, "摄影：<x0>爱丽丝</x0>")
+            .unwrap()
+        {
             TranslationPatch::Block { block, .. } => match block {
-                Block::Image { alt, .. } => assert_eq!(alt, "封面 <a>"),
+                Block::Image { alt, caption, .. } => {
+                    assert_eq!(alt, "filename_123");
+                    assert_eq!(
+                        caption,
+                        vec![
+                            Inline::text("摄影："),
+                            Inline::Link {
+                                href: "https://example.test/credit".into(),
+                                children: vec![Inline::text("爱丽丝")],
+                            },
+                        ]
+                    );
+                }
                 other => panic!("{other:?}"),
             },
             other => panic!("{other:?}"),
@@ -905,7 +935,8 @@ mod tests {
                 },
                 Block::Image {
                     src: "https://ex.test/p.png".into(),
-                    alt: "cover photo".into(),
+                    alt: "raw_alt_file".into(),
+                    caption: vec![Inline::text("cover photo")],
                 },
             ],
         };
@@ -963,9 +994,10 @@ mod tests {
             other => panic!("{other:?}"),
         }
         match &out.blocks[2] {
-            Block::Image { src, alt } => {
+            Block::Image { src, alt, caption } => {
                 assert_eq!(src, "https://ex.test/p.png");
-                assert_eq!(alt, "封面照片");
+                assert_eq!(alt, "raw_alt_file");
+                assert_eq!(caption, &vec![Inline::text("封面照片")]);
             }
             other => panic!("{other:?}"),
         }

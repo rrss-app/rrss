@@ -360,6 +360,70 @@ describe("images", () => {
     opened.mockRestore();
     vi.restoreAllMocks();
   });
+
+  it("renders figcaption from caption only, keeping alt on img, and stacks translated caption once in bilingual mode", () => {
+    const src = "https://cdn.example/photo.jpg";
+    const media = [{ src, href: "rrss://localhost/media/9", width: 800, height: 450, error: "" }];
+    const altOnly = mount(
+      <BlockView
+        readerAppearance
+        document={{ v: 1, blocks: [{ t: "img", src, alt: "STK453_PRIVACY_E" }] }}
+        media={media}
+      />,
+    );
+    expect(altOnly.host.querySelector("img")?.getAttribute("alt")).toBe("STK453_PRIVACY_E");
+    expect(altOnly.host.querySelector("figcaption")).toBeNull();
+    altOnly.unmount();
+
+    const originalDoc = {
+      v: 1,
+      blocks: [{
+        t: "img",
+        src,
+        alt: "A pixelated lock",
+        caption: [{ t: "t", text: "Photo: " }, { t: "a", href: "https://photo.example/credit", children: [{ t: "t", text: "Studio" }] }],
+      }],
+    };
+    const translatedDoc = {
+      v: 1,
+      blocks: [{
+        t: "img",
+        src,
+        alt: "A pixelated lock",
+        caption: [{ t: "t", text: "Credit: " }, { t: "a", href: "https://photo.example/credit", children: [{ t: "t", text: "Translated Studio" }] }],
+      }],
+    };
+
+    const bilingual = mount(
+      <BlockView
+        readerAppearance
+        mode="bilingual"
+        document={originalDoc}
+        translated={translatedDoc}
+        media={media}
+      />,
+    );
+    expect(bilingual.host.querySelectorAll("img")).toHaveLength(1);
+    expect(bilingual.host.querySelector(".reader-figcaption-orig")?.textContent).toBe("Photo: Studio");
+    expect(bilingual.host.querySelector(".reader-figcaption-tr")?.textContent).toBe("Credit: Translated Studio");
+    expect(bilingual.host.querySelector("figcaption a")?.getAttribute("href")).toBe("https://photo.example/credit");
+    expect(bilingual.host.querySelector("figcaption")?.textContent).not.toContain("A pixelated lock");
+    bilingual.unmount();
+
+    const translatedOnly = mount(
+      <BlockView
+        readerAppearance
+        mode="translated"
+        document={originalDoc}
+        translated={translatedDoc}
+        media={media}
+      />,
+    );
+    expect(translatedOnly.host.querySelectorAll("img")).toHaveLength(1);
+    expect(translatedOnly.host.querySelector("figcaption")?.textContent).toBe("Credit: Translated Studio");
+    expect(translatedOnly.host.querySelector(".reader-figcaption-tr")).toBeNull();
+    translatedOnly.unmount();
+  });
 });
 
 describe("bilingual", () => {

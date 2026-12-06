@@ -168,7 +168,7 @@ fn hint(
 #[tokio::test]
 async fn viewport_latest_intent_prioritizes_pending_without_repeating_or_retrying() {
     let mut h = Harness::new();
-    h.conn().execute("UPDATE articles SET content_html='<p>Zero paragraph.</p><pre>code</pre><p>One paragraph.</p><img src=\"https://example.test/a.png\" alt=\"Image description\"><p>Two paragraph.</p><p>Three paragraph.</p><p>Four paragraph.</p>' WHERE id=7", []).unwrap();
+    h.conn().execute("UPDATE articles SET content_html='<p>Zero paragraph.</p><pre>code</pre><p>One paragraph.</p><figure><img src=\"https://example.test/a.png\" alt=\"Image description\"><figcaption>Image description</figcaption></figure><p>Two paragraph.</p><p>Three paragraph.</p><p>Four paragraph.</p>' WHERE id=7", []).unwrap();
     let start = h.start(StartMode::Default).await;
     assert_eq!(
         start.unit_map,

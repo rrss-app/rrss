@@ -86,7 +86,7 @@ fn fixture_image_rewrites_relative_src() {
         .blocks
         .iter()
         .find_map(|b| match b {
-            Block::Image { src, alt } => Some((src.as_str(), alt.as_str())),
+            Block::Image { src, alt, .. } => Some((src.as_str(), alt.as_str())),
             _ => None,
         })
         .expect("image block");

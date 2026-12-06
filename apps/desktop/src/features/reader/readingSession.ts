@@ -14,7 +14,7 @@ const inlineText = (nodes: Inline[]): string => plainInlineText(nodes, "\n");
 export function readingBlocks(blocks: readonly Block[]): ReadingBlock[] {
   return blocks.map((block, id) => {
     const text = "inlines" in block ? inlineText(block.inlines) : block.t === "pre" ? block.text
-      : block.t === "img" ? block.alt : block.t === "embed" ? block.title : block.t === "table" ? tableText(block, inlineText) : "";
+      : block.t === "img" ? (block.caption ? inlineText(block.caption) : "") : block.t === "embed" ? block.title : block.t === "table" ? tableText(block, inlineText) : "";
     const chars = Array.from(text).filter(char => !/\s/u.test(char));
     return { id, chars: chars.length, cjkChars: chars.filter(char => CJK.test(char)).length };
   });

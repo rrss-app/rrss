@@ -28,7 +28,7 @@ export type Block =
   | { t: "p"; inlines: Inline[] }
   | { t: "li"; indent: number; marker: string; inlines: Inline[] }
   | { t: "pre"; lang?: string | null; text: string }
-  | { t: "img"; src: string; alt: string }
+  | { t: "img"; src: string; alt: string; caption?: Inline[] }
   | { t: "q"; inlines: Inline[] }
   | { t: "embed"; kind: string; url: string; title: string; poster?: string }
   | TableBlock
@@ -124,8 +124,13 @@ function parseBlock(node: unknown): Block | null {
       return { t: "q", inlines: parseInlines(node.inlines) };
     case "pre":
       return typeof node.text === "string" ? { t: "pre", lang: str(node.lang, "") || null, text: node.text } : null;
-    case "img":
-      return typeof node.src === "string" ? { t: "img", src: node.src, alt: str(node.alt) } : null;
+    case "img": {
+      if (typeof node.src !== "string") return null;
+      const caption = parseInlines(node.caption);
+      return caption.length
+        ? { t: "img", src: node.src, alt: str(node.alt), caption }
+        : { t: "img", src: node.src, alt: str(node.alt) };
+    }
     case "embed":
       return typeof node.url === "string" ? {
         t: "embed", kind: str(node.kind), url: node.url, title: str(node.title),
@@ -178,7 +183,8 @@ function validPatchBlock(node: unknown): boolean {
     case "p": case "q": return inlines();
     case "li": return Number.isInteger(node.indent) && typeof node.marker === "string" && inlines();
     case "pre": return typeof node.text === "string" && (node.lang == null || typeof node.lang === "string");
-    case "img": return typeof node.src === "string" && typeof node.alt === "string";
+    case "img": return typeof node.src === "string" && typeof node.alt === "string"
+      && (node.caption == null || (Array.isArray(node.caption) && node.caption.every(validInline)));
     case "embed": return typeof node.kind === "string" && typeof node.url === "string" && typeof node.title === "string";
     case "table": {
       const row = (value: unknown) => Array.isArray(value) && value.every((cell) => Array.isArray(cell) && cell.every(validInline));

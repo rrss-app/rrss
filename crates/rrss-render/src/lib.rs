@@ -46,7 +46,7 @@ pub struct RenderOpts {
 
 /// Bump when HTML parsing, sanitization or normalization changes so stored
 /// documents and HTML caches are invalidated independently of the IR wire format.
-pub const HTML_RENDER_REVISION: u32 = 3;
+pub const HTML_RENDER_REVISION: u32 = 4;
 
 pub fn html_to_document(html: &str, opts: &RenderOpts) -> Document {
     let blocks = html::html_to_blocks(html, opts.base_url.as_ref());
@@ -95,7 +95,7 @@ pub fn block_plain(block: &Block) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         Block::CodeBlock { text, .. } => text.clone(),
-        Block::Image { alt, .. } => alt.clone(),
+        Block::Image { caption, .. } => inlines_to_plain(caption),
         Block::Embed { title, .. } => title.clone(),
         Block::Rule => String::new(),
     }
@@ -211,7 +211,7 @@ mod tests {
             .blocks
             .iter()
             .find_map(|b| match b {
-                Block::Image { src, alt } => Some((src.as_str(), alt.as_str())),
+                Block::Image { src, alt, .. } => Some((src.as_str(), alt.as_str())),
                 _ => None,
             })
             .expect("image block");
@@ -355,5 +355,29 @@ mod tests {
                 .any(|(_, marker, _)| marker == "6." || marker == "7."),
             "nested ul must not steal ol numbering: {items:?}"
         );
+    }
+
+    #[test]
+    fn image_caption_wire_format_is_backward_compatible() {
+        let legacy = r#"{"v":1,"blocks":[{"t":"img","src":"https://ex.test/a.png","alt":"A"}]}"#;
+        let doc = document_from_json(legacy).unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Image {
+                src: "https://ex.test/a.png".into(),
+                alt: "A".into(),
+                caption: vec![],
+            }]
+        );
+        let serialized = document_to_json(&doc).unwrap();
+        assert!(!serialized.contains("caption"), "{serialized}");
+        assert_eq!(document_to_plain(&doc), "");
+
+        let captioned = Document::new(vec![Block::Image {
+            src: "https://ex.test/a.png".into(),
+            alt: "ignored alt".into(),
+            caption: vec![Inline::text("Credit line")],
+        }]);
+        assert_eq!(document_to_plain(&captioned), "Credit line");
     }
 }

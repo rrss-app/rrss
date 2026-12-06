@@ -233,11 +233,11 @@ pub fn markdown_to_blocks(md: &str) -> Vec<Block> {
                 let nested = html_to_blocks(&html, None);
                 if table.is_some() {
                     for block in nested {
-                        push_inline(
-                            &mut inlines,
-                            &mut inline_stack,
-                            Inline::text(crate::block_plain(&block)),
-                        );
+                        let text = match &block {
+                            Block::Image { alt, caption, .. } if caption.is_empty() => alt.clone(),
+                            _ => crate::block_plain(&block),
+                        };
+                        push_inline(&mut inlines, &mut inline_stack, Inline::text(text));
                     }
                 } else {
                     blocks.extend(nested);

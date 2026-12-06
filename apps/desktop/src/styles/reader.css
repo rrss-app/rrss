@@ -494,6 +494,9 @@ video.embed-player {
 .drawer.reader [data-reader-prose] .reader-figure { margin: 1.8em 0; }
 .drawer.reader [data-reader-prose] .reader-figure img { max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; box-shadow: 0 0 0 1px var(--border); }
 .drawer.reader [data-reader-prose] figcaption { margin-top: 8px; color: var(--text-muted); font: 12.5px/1.6 var(--font-ui); text-align: center; }
+.drawer.reader [data-reader-prose] figcaption .reader-figcaption-orig,
+.drawer.reader [data-reader-prose] figcaption .reader-figcaption-tr { display: block; }
+.drawer.reader [data-reader-prose] figcaption .reader-figcaption-tr { margin-top: 2px; color: var(--text-2); }
 .drawer.reader [data-reader-prose] .reader-list-item { margin: .25em 0; }
 .reader-list-marker { color: var(--text-faint); }
 .reader-list-marker.is-ordered { color: var(--text-muted); font-family: var(--font-ui); font-variant-numeric: tabular-nums; }

@@ -414,10 +414,12 @@ mod tests {
                 Block::Image {
                     src: "https://img.example/a.png".into(),
                     alt: String::new(),
+                    caption: vec![],
                 },
                 Block::Image {
                     src: "https://img.example/b.png".into(),
                     alt: String::new(),
+                    caption: vec![],
                 },
             ],
         };
