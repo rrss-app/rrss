@@ -36,7 +36,7 @@ jobs:
       arm64: ${{ steps.mode.outputs.arm64 }}
       hosted: ${{ steps.mode.outputs.hosted }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5  # zizmor: ignore[artipacked] paths-filter fetches the push base with these credentials
       # 手动触发总是全跑；定时只在最近 24 小时 main 有新提交时全跑，否则什么都不跑。
       - name: Full run?
         id: mode
@@ -53,7 +53,7 @@ jobs:
           echo "full=$full" >> "$GITHUB_OUTPUT"
           echo "arm64=$arm64" >> "$GITHUB_OUTPUT"
           echo "hosted=$hosted" >> "$GITHUB_OUTPUT"
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         # PR 与目标分支比较；push 到 main 时与这次推送之前的 main 比较（paths-filter 的默认行为）。
@@ -87,9 +87,11 @@ jobs:
     runs-on: *ci_runner
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh node
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
         if: runner.environment != 'self-hosted'
         with:
           version: 10
@@ -119,9 +121,11 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.hosted == 'true' && '[1, 2]' || '[1]') }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh node
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
         if: runner.environment != 'self-hosted'
         with:
           version: 10
@@ -133,9 +137,11 @@ jobs:
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - name: Unit tests
         working-directory: apps/desktop
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           bash ../../.github/ci/prepare-runner.sh pnpm-install
-          pnpm test --shard=${{ matrix.shard }}/${{ needs.changes.outputs.hosted == 'true' && 2 || 1 }}${{ needs.changes.outputs.arm64 == 'true' && ' --maxWorkers=3' || runner.environment == 'self-hosted' && ' --maxWorkers=4' || '' }}
+          pnpm test --shard=$SHARD/${{ needs.changes.outputs.hosted == 'true' && 2 || 1 }}${{ needs.changes.outputs.arm64 == 'true' && ' --maxWorkers=3' || runner.environment == 'self-hosted' && ' --maxWorkers=4' || '' }}
 
   # 私仓 ARM64 跑两片，各用 2 个 worker。原 x86 自托管配置跑一片，GitHub 托管跑三片。
   e2e:
@@ -150,9 +156,11 @@ jobs:
         total: ${{ fromJSON(needs.changes.outputs.arm64 == 'true' && '[2]' || needs.changes.outputs.hosted == 'true' && '[3]' || '[1]') }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh node
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
         if: runner.environment != 'self-hosted'
         with:
           version: 10
@@ -185,7 +193,7 @@ jobs:
         working-directory: apps/desktop
         env:
           RRSS_E2E_COVERAGE: ${{ needs.changes.outputs.arm64 == 'true' && 'off' || 'on' }}
-        run: pnpm test:e2e --full --shard=${{ matrix.shard }}/${{ matrix.total }}${{ needs.changes.outputs.arm64 == 'true' && ' --workers=2' || runner.environment == 'self-hosted' && ' --workers=4' || '' }}
+        run: pnpm test:e2e --full --shard=${{ matrix.shard }}/${{ matrix.total }}${{ needs.changes.outputs.arm64 == 'true' && ' --workers=2' || runner.environment == 'self-hosted' && ' --workers=4' || '' }}  # zizmor: ignore[template-injection] matrix values are fixed in this workflow
 
       - name: Upload e2e results
         if: failure()
@@ -225,6 +233,8 @@ jobs:
       RUST_TEST_THREADS: ${{ needs.changes.outputs.arm64 == 'true' && '3' || '4' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh --target-scope linux rust node
 
@@ -243,8 +253,10 @@ jobs:
           node scripts/check-rust-i18n.mjs
           node --test scripts/check-rust-i18n.test.mjs
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable
         if: runner.environment != 'self-hosted'
+        with:
+          toolchain: stable
 
       # 系统依赖的软件列表与 .deb 走缓存：命中时离线安装，不碰 Ubuntu 镜像（镜像曾整步挂住 10 分钟以上）。
       # 键含运行镜像版本与包列表；镜像升级后先用旧缓存试离线安装，版本对不上再联网，由 main 存新缓存。
@@ -273,7 +285,7 @@ jobs:
           path: ~/.apt-cache
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
-      - uses: rui314/setup-mold@v1
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038  # v1
         if: env.RRSS_MOLD_READY != '1'
 
       - name: Cache mold (self-hosted)
@@ -286,7 +298,7 @@ jobs:
 
       # 只由 main 写缓存：PR 缓存别的分支读不到，还会挤占仓库 10GB 配额把 main 的缓存挤掉。
       # 自托管用卷上的 CARGO_HOME / CARGO_TARGET_DIR，不走 GitHub 缓存。
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         if: runner.environment != 'self-hosted'
         with:
           shared-key: ${{ matrix.os }}-v3
@@ -300,7 +312,7 @@ jobs:
           echo '<!doctype html><title>RRSS</title>' > apps/desktop/dist/index.html
           echo "RRSS_SKIP_FRONTEND=1" >> "$GITHUB_ENV"
 
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
         if: runner.environment != 'self-hosted' && needs.changes.outputs.release == 'true'
         with:
           version: 10
@@ -346,12 +358,15 @@ jobs:
       CARGO_BUILD_JOBS: ${{ needs.changes.outputs.arm64 == 'true' && '3' || '4' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh --target-scope wincheck rust
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable
         if: runner.environment != 'self-hosted'
         with:
+          toolchain: stable
           targets: x86_64-pc-windows-gnu
       - name: Ensure Rust target (self-hosted)
         if: runner.environment == 'self-hosted'
@@ -386,7 +401,7 @@ jobs:
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
       # 同 test：只由 main 写缓存。
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         if: runner.environment != 'self-hosted'
         with:
           shared-key: windows-gnu-check-v1

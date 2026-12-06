@@ -102,6 +102,7 @@ cargo test --locked -p rrss-core --lib -- score:: # 只验证改动模块
 - 自动测试使用一次性数据库，不调用模型、不下载；不要让测试碰日常库。
 - 规则、存储、迁移、代理与脱敏相关的改动要有测试；修缺陷时先写能复现它的回归测试。
 - Windows 目标的编译由 CI 的 `windows-check` 负责。
+- 改 Rust 依赖时运行 `cargo deny check advisories licenses sources`（[cargo-deny](https://github.com/EmbarkStudios/cargo-deny)），检查已知漏洞、许可证与来源，新依赖的许可证须在 `deny.toml` 的允许列表里；改工作流时 CI 另用 [zizmor](https://github.com/zizmorcore/zizmor) 检查 GitHub Actions 的安全问题。
 - 格式化只作用于改动的文件：Rust 用 `rustfmt --edition 2024 <文件>`，不要对整个 crate 重排。
 
 ## 提交

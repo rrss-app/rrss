@@ -1,0 +1,16 @@
+# zizmor: GitHub Actions security checks (security.yml runs `zizmor --min-severity medium .github/workflows`).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # GitHub-owned actions may follow a version tag; everything else is pinned to a commit
+        # (Dependabot keeps the pins current).
+        "actions/*": ref-pin
+        "*": hash-pin
+  cache-poisoning:
+    # Release builds restore the dependency caches main writes; fork pull requests cannot write
+    # those caches, and dropping them makes the Windows MSVC build roughly an hour slower.
+    ignore:
+      - release.yml
+      - release-msvc.yml
+      - public-sync.yml

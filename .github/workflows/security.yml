@@ -1,0 +1,91 @@
+name: Security
+
+# Supply-chain checks for pull requests and pushes that touch dependencies or workflows, plus a weekly sweep
+# for newly published advisories:
+# - cargo-deny: known vulnerabilities (RustSec), licenses and sources of the Rust dependencies (deny.toml).
+# - zizmor: GitHub Actions security (.github/zizmor.yml).
+# - dependency review: vulnerabilities and licenses of dependencies a pull request adds; only in rrss-app/rrss,
+#   where GitHub provides it for public repositories.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: &paths
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
+      - deny.toml
+      - apps/desktop/package.json
+      - apps/desktop/pnpm-lock.yaml
+      - .github/workflows/**
+      - .github/zizmor.yml
+  push:
+    branches: [main]
+    paths: *paths
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-deny:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: &runner ${{ vars.PRIVATE_ARM64_CI == 'true' && 'rrss-ci-arm64' || vars.CI_RUNNER || 'ubuntu-22.04' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # cargo-deny reads the dependency graph through `cargo metadata`; self-hosted runners keep cargo in the
+      # cache volume (also where the advisory database lands). No-op on GitHub-hosted runners.
+      - name: Self-hosted cache
+        run: bash .github/ci/prepare-runner.sh rust
+      - name: Install cargo-deny
+        env:
+          VERSION: 0.22.3
+        run: |
+          case "$(uname -m)" in
+            x86_64) ARCH=x86_64; SHA256=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c ;;
+            aarch64) ARCH=aarch64; SHA256=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d ;;
+            *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
+          esac
+          NAME="cargo-deny-${VERSION}-${ARCH}-unknown-linux-musl"
+          curl -sSfL -o deny.tgz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${VERSION}/${NAME}.tar.gz"
+          echo "${SHA256}  deny.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar -xzf deny.tgz -C "$RUNNER_TEMP/bin" --strip-components=1 "${NAME}/cargo-deny" && rm deny.tgz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Advisories, licenses and sources
+        run: cargo-deny --locked check advisories licenses sources
+
+  zizmor:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: *runner
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        env:
+          VERSION: 1.33.1
+        run: |
+          case "$(uname -m)" in
+            x86_64) ARCH=x86_64; SHA256=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 ;;
+            aarch64) ARCH=aarch64; SHA256=aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35 ;;
+            *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
+          esac
+          curl -sSfL -o zizmor.tgz "https://github.com/zizmorcore/zizmor/releases/download/v${VERSION}/zizmor-${ARCH}-unknown-linux-gnu.tar.gz"
+          echo "${SHA256}  zizmor.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar -xzf zizmor.tgz -C "$RUNNER_TEMP/bin" zizmor && rm zizmor.tgz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Workflow security
+        # Offline: no GitHub API lookups, so the result does not depend on a token or rate limits.
+        run: zizmor --offline --no-progress --min-severity medium .github/workflows
+
+  dependency-review:
+    if: github.repository == 'rrss-app/rrss' && github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
