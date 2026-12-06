@@ -604,11 +604,12 @@ fn extract_zip(bytes: &[u8], dest: &Path) -> Result<()> {
     let mut archive = zip::ZipArchive::new(reader).context("open zip")?;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).context("zip entry")?;
-        let name = file.name().replace('\\', "/");
-        if name.contains("..") {
+        // 只解出落在 dest 之内的条目：enclosed_name 拒绝跳出目录的 `..` 与盘符前缀，
+        // 去掉开头的 `/`，并把 `\` 也当作分隔符。
+        let Some(rel) = file.enclosed_name() else {
             continue;
-        }
-        let out = dest.join(&name);
+        };
+        let out = dest.join(rel);
         if file.is_dir() {
             fs::create_dir_all(&out)?;
         } else {
@@ -1055,6 +1056,41 @@ mod tests {
         }
         assert!(origin.received_requests().await.unwrap().is_empty());
         report_done(dir.path(), PiUiError::Ready.failure("ready"));
+    }
+
+    #[test]
+    fn zip_entries_outside_the_destination_are_not_written() {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for name in [
+            "../escape.txt",
+            "pkg/../../escape-nested.txt",
+            "/rooted.txt",
+            "dir\\nested.txt",
+            "ok/pi",
+        ] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("staging");
+        fs::create_dir_all(&dest).unwrap();
+
+        extract_zip(&bytes, &dest).unwrap();
+
+        assert!(!root.path().join("escape.txt").exists());
+        assert!(!root.path().join("escape-nested.txt").exists());
+        assert!(
+            dest.join("rooted.txt").is_file(),
+            "a leading slash stays inside the destination"
+        );
+        assert!(
+            dest.join("dir").join("nested.txt").is_file(),
+            "backslash separates directories"
+        );
+        assert!(dest.join("ok").join("pi").is_file());
     }
 
     #[test]

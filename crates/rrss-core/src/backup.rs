@@ -828,7 +828,10 @@ mod tests {
 
     fn entry_names(zip_path: &Path) -> Vec<String> {
         let archive = zip::ZipArchive::new(File::open(zip_path).unwrap()).unwrap();
-        let mut names: Vec<_> = archive.file_names().map(str::to_string).collect();
+        let mut names: Vec<_> = archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
         names.sort();
         names
     }
@@ -1111,7 +1114,7 @@ mod tests {
         let mut out = zip::ZipWriter::new(File::create(&tmp).unwrap());
         for i in 0..src.len() {
             let file = src.by_index(i).unwrap();
-            if file.name() == MANIFEST_ENTRY {
+            if file.name().unwrap() == MANIFEST_ENTRY {
                 continue;
             }
             out.raw_copy_file(file).unwrap();

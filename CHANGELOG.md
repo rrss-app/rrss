@@ -23,6 +23,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 ### Security
 
 - Updated the HTML sanitizer, TLS, URL parsing and async runtime libraries to versions with published security fixes, including a cross-site scripting bypass in article HTML cleaning that relied on nested SVG / MathML.
+- Installing the managed Pi runtime from a zip archive keeps every file inside the install folder: entries that climb out with `..` or carry a drive prefix are skipped, and a leading `/` no longer points at the filesystem root.
 
 ## [0.5.2] - 2026-12-02
 

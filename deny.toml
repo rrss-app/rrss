@@ -7,15 +7,6 @@ all-features = true
 # Unmaintained crates only fail when they are direct dependencies of the workspace.
 unmaintained = "workspace"
 ignore = [
-    # zip 2.x: these only affect ZipArchive::extract / ZipStreamReader and AES entries. The workspace
-    # reads entries one by one with by_index / by_name and builds zip without the `aes-crypto` feature.
-    # Remove when zip moves to 9.x.
-    { id = "RUSTSEC-2026-0367", reason = "extract() not used" },
-    { id = "RUSTSEC-2026-0368", reason = "extract() not used" },
-    { id = "RUSTSEC-2026-0369", reason = "extract() not used" },
-    { id = "RUSTSEC-2026-0429", reason = "extract() not used" },
-    { id = "RUSTSEC-2026-0545", reason = "AES support not enabled" },
-    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader not used" },
     # Bundled SQLite before 3.54: needs rusqlite 0.41 (libsqlite3-sys 0.39). Remove after that upgrade.
     { id = "RUSTSEC-2026-0459", reason = "rusqlite upgrade pending" },
     # chrono is flagged unmaintained; no drop-in replacement yet.

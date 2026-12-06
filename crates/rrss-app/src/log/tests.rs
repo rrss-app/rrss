@@ -262,7 +262,10 @@ fn status_level_and_export_follow_the_lock_owner() {
         .export(&dest, &serde_json::json!({ "schema": 1 }))
         .unwrap();
     let mut archive = zip::ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
-    let mut names: Vec<_> = archive.file_names().map(str::to_owned).collect();
+    let mut names: Vec<_> = archive
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
     names.sort();
     assert_eq!(names, ["diagnostics.json", "rrss.1.log", "rrss.log"]);
     let mut old = String::new();
