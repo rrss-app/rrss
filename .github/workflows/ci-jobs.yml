@@ -36,7 +36,7 @@ jobs:
       arm64: ${{ steps.mode.outputs.arm64 }}
       hosted: ${{ steps.mode.outputs.hosted }}
     steps:
-      - uses: actions/checkout@v5  # zizmor: ignore[artipacked] paths-filter fetches the push base with these credentials
+      - uses: actions/checkout@v7  # zizmor: ignore[artipacked] paths-filter fetches the push base with these credentials
       # 手动触发总是全跑；定时只在最近 24 小时 main 有新提交时全跑，否则什么都不跑。
       - name: Full run?
         id: mode
@@ -86,16 +86,16 @@ jobs:
     if: needs.changes.outputs.frontend == 'true'
     runs-on: *ci_runner
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh node
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
         if: runner.environment != 'self-hosted'
         with:
           version: 10
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: runner.environment != 'self-hosted'
         with:
           node-version: 22
@@ -120,16 +120,16 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.changes.outputs.hosted == 'true' && '[1, 2]' || '[1]') }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh node
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
         if: runner.environment != 'self-hosted'
         with:
           version: 10
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: runner.environment != 'self-hosted'
         with:
           node-version: 22
@@ -155,16 +155,16 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.arm64 == 'true' && '[1, 2]' || needs.changes.outputs.hosted == 'true' && '[1, 2, 3]' || '[1]') }}
         total: ${{ fromJSON(needs.changes.outputs.arm64 == 'true' && '[2]' || needs.changes.outputs.hosted == 'true' && '[3]' || '[1]') }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Self-hosted cache
         run: bash .github/ci/prepare-runner.sh node
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
         if: runner.environment != 'self-hosted'
         with:
           version: 10
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: runner.environment != 'self-hosted'
         with:
           node-version: 22
@@ -181,7 +181,7 @@ jobs:
       - name: Cache Playwright browsers
         id: playwright-cache
         if: runner.environment != 'self-hosted'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
@@ -197,7 +197,7 @@ jobs:
 
       - name: Upload e2e results
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-results-${{ matrix.shard }}
           path: apps/desktop/test-results/
@@ -232,7 +232,7 @@ jobs:
       CARGO_BUILD_JOBS: ${{ needs.changes.outputs.arm64 == 'true' && '3' || '4' }}
       RUST_TEST_THREADS: ${{ needs.changes.outputs.arm64 == 'true' && '3' || '4' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Self-hosted cache
@@ -243,7 +243,7 @@ jobs:
           python3 scripts/test_apt_install.py
           python3 scripts/test_prepare_runner.py
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: runner.environment != 'self-hosted' && needs.changes.outputs.release != 'true'
         with:
           node-version: 22
@@ -267,7 +267,7 @@ jobs:
       - name: Restore apt cache
         id: apt-cache
         if: runner.environment != 'self-hosted'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.apt-cache
           key: apt-${{ matrix.os }}-${{ hashFiles('.github/apt/packages.txt') }}-${{ env.RUNNER_IMAGE_VERSION }}
@@ -280,7 +280,7 @@ jobs:
       # 同 Rust 缓存，只由 main 写。
       - name: Save apt cache
         if: runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.apt-cache
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
@@ -312,11 +312,11 @@ jobs:
           echo '<!doctype html><title>RRSS</title>' > apps/desktop/dist/index.html
           echo "RRSS_SKIP_FRONTEND=1" >> "$GITHUB_ENV"
 
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
         if: runner.environment != 'self-hosted' && needs.changes.outputs.release == 'true'
         with:
           version: 10
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: runner.environment != 'self-hosted' && needs.changes.outputs.release == 'true'
         with:
           node-version: 22
@@ -357,7 +357,7 @@ jobs:
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
       CARGO_BUILD_JOBS: ${{ needs.changes.outputs.arm64 == 'true' && '3' || '4' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Self-hosted cache
@@ -383,7 +383,7 @@ jobs:
       - name: Restore apt cache
         id: apt-cache
         if: runner.environment != 'self-hosted'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.apt-cache
           key: apt-windows-cross-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/apt/windows-cross.txt') }}-${{ env.RUNNER_IMAGE_VERSION }}
@@ -395,7 +395,7 @@ jobs:
 
       - name: Save apt cache
         if: runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.apt-cache
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}

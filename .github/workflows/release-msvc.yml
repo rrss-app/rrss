@@ -57,7 +57,7 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -78,7 +78,7 @@ jobs:
         run: ./.github/msvc/windows-msvc.ps1 llvm-version $env:LLVM_INPUT
 
       # 只缓存用到的三个工具与 clang 头文件，按版本区分；新版发布（约两周一次）时才重新下载。
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         if: inputs.c_and_link == 'llvm'
         with:
           path: C:\llvm-ci
@@ -101,11 +101,11 @@ jobs:
             (Get-Command link.exe).Source
           }
 
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
         with:
           version: 10
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -149,7 +149,7 @@ jobs:
           "$hash  $env:ARTIFACT.zip" | Out-File "dist\$env:ARTIFACT.zip.sha256" -Encoding ascii
           Get-ChildItem dist
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT }}
           path: dist/${{ env.ARTIFACT }}.zip*

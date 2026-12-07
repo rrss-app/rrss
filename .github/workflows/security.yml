@@ -34,7 +34,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: &runner ${{ vars.PRIVATE_ARM64_CI == 'true' && 'rrss-ci-arm64' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # cargo-deny reads the dependency graph through `cargo metadata`; self-hosted runners keep cargo in the
@@ -62,7 +62,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: *runner
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install zizmor
