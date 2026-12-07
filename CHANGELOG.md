@@ -16,6 +16,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ### Fixed
 
+- On Linux systems without a Chinese font (such as minimal installs), the interface no longer shows empty boxes in place of Chinese text: RRSS now bundles a sans-serif font for common Simplified Chinese characters, used only when none of the usual Chinese interface fonts (Microsoft YaHei, Noto Sans CJK, Source Han Sans) is installed.
 - Image captions (`<figcaption>`) are now attached to their images instead of running into the following paragraph or appearing as body text, and `<img alt>` is kept for accessibility and load-failure fallbacks instead of being displayed as a visible caption. Image captions also preserve inline links/formatting, support bilingual display alongside the single image, and are re-rendered automatically for existing feed articles when opened.
 - Reading an article no longer nudges the page slightly downward when a background feed refresh finishes, related reading loads, or you switch back to the window while the top paragraph is mostly scrolled out of view.
 - Automatic list title translation no longer leaves titles in the original language when one part of a batch fails. Titles the service did translate are kept, missing or malformed ones are retried in smaller groups, and titles that still fail are retried a few more times after a short wait. After a pause (daily budget spent or the service refusing requests) the titles on screen are requested again without scrolling away and back.

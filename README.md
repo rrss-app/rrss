@@ -117,7 +117,7 @@
 
 | 平台 | 安装包 | 运行要求 |
 | :-- | :-- | :-- |
-| Linux x64 | `rrss-linux-x64.tar.gz` | WebKitGTK 4.1（Debian / Ubuntu 为 `libwebkit2gtk-4.1-0`）。如需在阅读器内播放 H.264 视频，请另装 GStreamer 解码器（Debian / Ubuntu：`gstreamer1.0-plugins-good`、`gstreamer1.0-plugins-bad`、`gstreamer1.0-libav`） |
+| Linux x64 | `rrss-linux-x64.tar.gz` | WebKitGTK 4.1（Debian / Ubuntu 为 `libwebkit2gtk-4.1-0`）。界面已随包带常用简体字；繁体与日文内容建议装中日韩字体（Debian / Ubuntu：`fonts-noto-cjk`，装了桌面的系统一般已自带）。如需在阅读器内播放 H.264 视频，请另装 GStreamer 解码器（Debian / Ubuntu：`gstreamer1.0-plugins-good`、`gstreamer1.0-plugins-bad`、`gstreamer1.0-libav`） |
 | Windows x64 | `rrss-windows-x64.zip` / `rrss-windows-x64-msvc.zip` | WebView2 Runtime（Windows 11 已自带） |
 
 解压后运行 `rrss`（Windows 下为 `rrss.exe`）即可使用。

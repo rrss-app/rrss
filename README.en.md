@@ -117,7 +117,7 @@ Grab the archive for your platform from [Releases](https://github.com/rrss-app/r
 
 | Platform | Package | Requirements |
 | :-- | :-- | :-- |
-| Linux x64 | `rrss-linux-x64.tar.gz` | WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian / Ubuntu). For H.264 video playback in the reader, also install GStreamer codecs (`gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, and `gstreamer1.0-libav` on Debian / Ubuntu) |
+| Linux x64 | `rrss-linux-x64.tar.gz` | WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian / Ubuntu). Common Simplified Chinese characters are bundled; for Traditional Chinese or Japanese content, install a CJK font (`fonts-noto-cjk` on Debian / Ubuntu; desktop installs usually include one). For H.264 video playback in the reader, also install GStreamer codecs (`gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, and `gstreamer1.0-libav` on Debian / Ubuntu) |
 | Windows x64 | `rrss-windows-x64.zip` / `rrss-windows-x64-msvc.zip` | WebView2 Runtime (pre-installed on Windows 11) |
 
 Extract the archive and run `rrss` (`rrss.exe` on Windows).

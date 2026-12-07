@@ -12,12 +12,21 @@
   font-style: normal;
   font-display: swap;
 }
+/* 界面黑体的兜底：排在栈里列出的系统中文字体之后，装有其一（雅黑、苹方、Noto Sans CJK、思源黑体）时不加载；
+   栈里都没有时（最小化安装的 Linux，或只有文泉驿等其他中文字体）常用字用它，表外字仍回退系统字体。 */
+@font-face {
+  font-family: "RRSS Sans";
+  src: url("../assets/fonts/rrss-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   color-scheme: light;
-  --font-ui: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif;
+  --font-ui: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "RRSS Sans", system-ui, sans-serif;
   --font-read: "RRSS Serif", "Noto Serif CJK SC", "Source Han Serif SC", "Georgia", "Microsoft YaHei", "PingFang SC", serif;
-  --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", "Noto Sans Mono CJK SC", Menlo, Consolas, monospace;
+  --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", "Noto Sans Mono CJK SC", Menlo, Consolas, "RRSS Sans", monospace;
   --font-ui-size: 13px;
   --font-title-size: 15px;
   --font-read-size: 17px;
@@ -106,7 +115,7 @@
  * 排在前面会把「Today’s」撑开。中文字符照样逐字回退到后面的中文字体。
  */
 :root:lang(en) {
-  --font-ui: "Segoe UI", system-ui, "Noto Sans", "Helvetica Neue", Arial, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-ui: "Segoe UI", system-ui, "Noto Sans", "Helvetica Neue", Arial, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "RRSS Sans", sans-serif;
   --font-read: Georgia, "Noto Serif", "DejaVu Serif", "Times New Roman", "RRSS Serif", "Noto Serif CJK SC", "Source Han Serif SC", "Microsoft YaHei", serif;
 }
 

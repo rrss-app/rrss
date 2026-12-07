@@ -1,4 +1,8 @@
-# RRSS Serif 子集
+# 随包字体子集
+
+两套字体共用同一份字表 [subset-unicodes.txt](subset-unicodes.txt)，均为 SIL Open Font License 1.1，CSS 家族别名只在应用内使用，字体内部保留上游名称与版权。无运行时网络请求。
+
+## RRSS Serif（阅读正文）
 
 应用本地加载的 Noto Serif SC，SIL Open Font License 1.1，许可原文见 [OFL.txt](OFL.txt)。CSS 家族别名为 `RRSS Serif`，字体内部保留上游名称与版权。无运行时网络请求。
 
@@ -63,3 +67,50 @@ PY
 ```
 
 WOFF2 内含字体时间戳，重建时字节散列可能不同；验收以字重、完整 8105 汉字覆盖和文件大小为准。Vite 会将 CSS 中的相对字体路径打包到 `dist/assets/`，Tauri 现有 `font-src 'self'` 允许本地字体加载。
+
+## RRSS Sans（界面兜底）
+
+应用本地加载的 Noto Sans SC，许可原文见 [OFL-sans.txt](OFL-sans.txt)（版权行与 Serif 不同：Adobe，保留字体名 “Source”；子集仍叫 Noto Sans SC，不涉及保留名）。在 `--font-ui` 里排在列出的系统中文字体之后：装有其中之一（Windows 的微软雅黑、Linux 桌面常见的 Noto Sans CJK / 思源黑体）时不加载，外观不变；都没有时（最小化安装的 Linux，或只有文泉驿等未列出的中文字体）常用字改用它，表外字仍回退系统字体。WebKitGTK 先试完栈里列出的字体才做系统回退，所以把它放到 `sans-serif` 之后也一样。
+
+- 字体：同一提交的 `ofl/notosanssc/NotoSansSC[wght].ttf`。界面用到 400–700 之间的多个字重，保留可变轴并裁到 `wght` 400–700，一个文件覆盖全部字重（同字表的 400 / 500 / 600 三个静态字重合计约 3.6 MiB）。
+- 字表：与 Serif 相同，8105 汉字全部覆盖。
+- 产物：`rrss-sans.woff2` 2,204,256 字节（2.10 MiB）。
+
+输入 SHA-256：
+
+```text
+NotoSansSC[wght].ttf  a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da
+```
+
+沿用上面的 venv 与 `subset-unicodes.txt`，在仓库根目录执行：
+
+```bash
+curl -L --fail --globoff 'https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notosanssc/NotoSansSC[wght].ttf' -o /tmp/rrss-serif-build/NotoSansSC.ttf
+curl -L --fail 'https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notosanssc/OFL.txt' -o apps/desktop/src/assets/fonts/OFL-sans.txt
+/tmp/rrss-serif-build/venv/bin/python - <<'PY'
+from pathlib import Path
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+import hashlib
+import subprocess
+
+work = Path('/tmp/rrss-serif-build')
+out = Path('apps/desktop/src/assets/fonts')
+assert hashlib.sha256((work / 'NotoSansSC.ttf').read_bytes()).hexdigest() == 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da'
+font = instantiateVariableFont(TTFont(work / 'NotoSansSC.ttf'), {'wght': (400, 700)}, updateFontNames=True)
+font.save(work / 'sans-400-700.ttf')
+target = out / 'rrss-sans.woff2'
+subprocess.run([str(work / 'venv/bin/pyftsubset'), str(work / 'sans-400-700.ttf'),
+                f'--unicodes-file={out}/subset-unicodes.txt', '--flavor=woff2',
+                f'--output-file={target}', '--layout-features=*', '--name-IDs=*',
+                '--name-languages=*', '--notdef-glyph', '--notdef-outline',
+                '--recommended-glyphs'], check=True)
+result = TTFont(target)
+axis = result['fvar'].axes[0]
+assert (axis.axisTag, axis.minValue, axis.maxValue) == ('wght', 400, 700)
+han = {int(u[2:], 16) for u in (out / 'subset-unicodes.txt').read_text().strip().split(',')
+       if 0x3400 <= int(u[2:], 16) <= 0x9fff}
+assert han <= result.getBestCmap().keys()
+print(target, target.stat().st_size)
+PY
+```
