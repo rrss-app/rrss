@@ -130,13 +130,22 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
         run: cargo build --release -p rrss-desktop --target ${{ matrix.target }}
 
+      # 第三方许可声明随包分发，按锁定的依赖现场生成（见 scripts/third-party-notices.mjs）。
+      - name: Third-party notices
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          flags=()
+          if [ "$KIND" = cross-windows-gnu ]; then flags+=(--windows); fi
+          node scripts/third-party-notices.mjs "${flags[@]}" dist/THIRD-PARTY-NOTICES.txt
+
       - name: Package (Linux)
         if: matrix.kind == 'native-linux'
         run: |
           bin_dir="${CARGO_TARGET_DIR:-target}/release"
           mkdir -p dist
-          cp "$bin_dir/${{ matrix.bin }}" dist/
-          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.bin }}"
+          cp "$bin_dir/${{ matrix.bin }}" LICENSE dist/
+          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.bin }}" LICENSE THIRD-PARTY-NOTICES.txt
 
       - name: Package (Windows mingw + WebView2Loader)
         if: matrix.kind == 'cross-windows-gnu'

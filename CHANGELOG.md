@@ -12,6 +12,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ### Changed
 
+- Release packages now include the project license (`LICENSE`) and the licenses of the bundled third-party software (`THIRD-PARTY-NOTICES.txt`).
 - Importing an OPML file starts fetching the new feeds right away instead of waiting for the next scheduled refresh.
 
 ### Fixed

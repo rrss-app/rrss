@@ -2,7 +2,8 @@ name: Security
 
 # Supply-chain checks for pull requests and pushes that touch dependencies or workflows, plus a weekly sweep
 # for newly published advisories:
-# - cargo-deny: known vulnerabilities (RustSec), licenses and sources of the Rust dependencies (deny.toml).
+# - cargo-deny: known vulnerabilities (RustSec), licenses and sources of the Rust dependencies (deny.toml);
+#   the same job checks that the third-party notices shipped in release packages still generate (about.toml).
 # - zizmor: GitHub Actions security (.github/zizmor.yml).
 # - dependency review: vulnerabilities and licenses of dependencies a pull request adds; only in rrss-app/rrss,
 #   where GitHub provides it for public repositories.
@@ -15,6 +16,9 @@ on:
       - Cargo.lock
       - crates/*/Cargo.toml
       - deny.toml
+      - about.toml
+      - about.hbs
+      - scripts/third-party-notices.mjs
       - apps/desktop/package.json
       - apps/desktop/pnpm-lock.yaml
       - .github/workflows/**
@@ -40,7 +44,7 @@ jobs:
       # cargo-deny reads the dependency graph through `cargo metadata`; self-hosted runners keep cargo in the
       # cache volume (also where the advisory database lands). No-op on GitHub-hosted runners.
       - name: Self-hosted cache
-        run: bash .github/ci/prepare-runner.sh rust
+        run: bash .github/ci/prepare-runner.sh rust node
       - name: Install cargo-deny
         env:
           VERSION: 0.22.3
@@ -57,6 +61,10 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Advisories, licenses and sources
         run: cargo-deny --locked check advisories licenses sources
+      # Release packages bundle these notices; generating the Rust part here catches a stale about.toml
+      # clarification (license file checksum) or a license list that drifted from deny.toml before release day.
+      - name: Third-party notices still generate
+        run: node scripts/third-party-notices.mjs --rust-only "$RUNNER_TEMP/THIRD-PARTY-NOTICES.txt"
 
   zizmor:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
