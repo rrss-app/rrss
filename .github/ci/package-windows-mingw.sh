@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Package mingw-cross Windows build: rrss.exe + WebView2Loader.dll + LICENSE + THIRD-PARTY-NOTICES.txt -> zip.
-# THIRD-PARTY-NOTICES.txt 由前一步 scripts/third-party-notices.mjs --windows 生成在 dist/。
+# Package mingw-cross Windows build: rrss.exe + WebView2Loader.dll -> zip.
+# 第三方许可声明已在 cargo build 前生成进前端产物、嵌在 exe 里，不另放文件。
 # 目标机仍需自行安装 WebView2 Evergreen Runtime；此包只带 Loader DLL。
 set -euo pipefail
 TARGET="${1:?target}"
@@ -19,8 +19,6 @@ STAGE=dist/pkg
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$EXE" "$STAGE/"
-test -f dist/THIRD-PARTY-NOTICES.txt || { echo "missing dist/THIRD-PARTY-NOTICES.txt"; exit 1; }
-cp LICENSE dist/THIRD-PARTY-NOTICES.txt "$STAGE/"
 
 NUPKG=".local/webview2/Microsoft.Web.WebView2.${WEBVIEW2_VERSION}.nupkg"
 if [[ ! -f "$NUPKG" ]]; then
@@ -36,7 +34,7 @@ DLL=$(find "$TMP" -type f -path '*/runtimes/win-x64/native/WebView2Loader.dll' |
 test -n "$DLL" || { echo "runtimes/win-x64/native/WebView2Loader.dll not found in nupkg"; exit 1; }
 cp "$DLL" "$STAGE/WebView2Loader.dll"
 
-(cd "$STAGE" && zip -9 "../${ARTIFACT}.zip" "$BIN" WebView2Loader.dll LICENSE THIRD-PARTY-NOTICES.txt)
+(cd "$STAGE" && zip -9 "../${ARTIFACT}.zip" "$BIN" WebView2Loader.dll)
 ls -la "dist/${ARTIFACT}.zip"
-echo "Packed $BIN + WebView2Loader.dll + notices -> dist/${ARTIFACT}.zip"
+echo "Packed $BIN + WebView2Loader.dll -> dist/${ARTIFACT}.zip"
 echo "Note: target PC still needs the WebView2 Evergreen Runtime installed for the UI."

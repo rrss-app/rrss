@@ -120,32 +120,40 @@ jobs:
           bash ../../.github/ci/prepare-runner.sh pnpm-install
           pnpm build
 
-      - name: cargo build release (native Linux)
-        if: matrix.kind == 'native-linux'
-        run: cargo build --release -p rrss-desktop
-
-      - name: cargo build release (Windows mingw cross)
-        if: matrix.kind == 'cross-windows-gnu'
-        env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
-        run: cargo build --release -p rrss-desktop --target ${{ matrix.target }}
-
-      # 第三方许可声明随包分发，按锁定的依赖现场生成（见 scripts/third-party-notices.mjs）。
+      # 第三方许可声明按锁定的依赖现场生成，写进前端产物，cargo build 时随资源压缩嵌入 exe（「关于 → 开源许可」读取），不另放文件。
       - name: Third-party notices
         env:
           KIND: ${{ matrix.kind }}
         run: |
           flags=()
           if [ "$KIND" = cross-windows-gnu ]; then flags+=(--windows); fi
-          node scripts/third-party-notices.mjs "${flags[@]}" dist/THIRD-PARTY-NOTICES.txt
+          node scripts/third-party-notices.mjs "${flags[@]}" apps/desktop/dist/third-party-notices.txt
+
+      - name: cargo build release (native Linux)
+        if: matrix.kind == 'native-linux'
+        env:
+          RRSS_SKIP_FRONTEND: "1"
+        run: |
+          cargo build --release -p rrss-desktop
+          grep -qF 'third-party-notices.txt' "${CARGO_TARGET_DIR:-target}/release/rrss.d" || { echo "::error::third-party-notices.txt was not embedded in rrss"; exit 1; }
+
+      - name: cargo build release (Windows mingw cross)
+        if: matrix.kind == 'cross-windows-gnu'
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          RRSS_SKIP_FRONTEND: "1"
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --release -p rrss-desktop --target "$TARGET"
+          grep -qF 'third-party-notices.txt' "${CARGO_TARGET_DIR:-target}/$TARGET/release/rrss.d" || { echo "::error::third-party-notices.txt was not embedded in rrss.exe"; exit 1; }
 
       - name: Package (Linux)
         if: matrix.kind == 'native-linux'
         run: |
           bin_dir="${CARGO_TARGET_DIR:-target}/release"
           mkdir -p dist
-          cp "$bin_dir/${{ matrix.bin }}" LICENSE dist/
-          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.bin }}" LICENSE THIRD-PARTY-NOTICES.txt
+          cp "$bin_dir/${{ matrix.bin }}" dist/
+          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.bin }}"
 
       - name: Package (Windows mingw + WebView2Loader)
         if: matrix.kind == 'cross-windows-gnu'

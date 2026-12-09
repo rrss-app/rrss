@@ -1,4 +1,4 @@
-# Third-party license notices bundled with release packages (`scripts/third-party-notices.sh`).
+# Third-party license notices embedded in release builds (`scripts/third-party-notices.mjs`).
 # `accepted` holds the same licenses as `[licenses] allow` in deny.toml (the script checks that the two agree);
 # the order is the preference when a crate offers a choice (`MIT OR Apache-2.0` is listed under MIT).
 accepted = [

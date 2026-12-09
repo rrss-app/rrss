@@ -76,7 +76,11 @@
     "factLocal": "Articles, search indexes, summaries, and chats all stay on this machine",
     "factModels": "You choose the model services; summaries, digests, and chats follow your settings",
     "factKeys": "Ctrl+K to search, J / K to select, Enter to read",
-    "license": "MIT License · Windows / Linux"
+    "license": "MIT License · Windows / Linux",
+    "notices": "Open-source licenses",
+    "noticesLoading": "Loading…",
+    "noticesMissing": "This build doesn't include third-party license notices; release builds do.",
+    "back": "Back"
   },
   "confirm": {
     "close": "Close",

@@ -228,11 +228,26 @@ pub fn window_chrome() -> WindowChromeView {
     queries::window_chrome()
 }
 
+/// 第三方许可声明：发版时生成进前端资源、随 exe 嵌入（见 `scripts/third-party-notices.mjs`）；本地构建没有时为空。
+#[tauri::command]
+pub async fn third_party_notices(app: AppHandle) -> Option<String> {
+    let asset = app
+        .asset_resolver()
+        .get("third-party-notices.txt".to_string())?;
+    let text = String::from_utf8(asset.bytes).ok()?;
+    // 找不到的资源会回退到 index.html（MIME 仍按请求路径算成纯文本），只认生成脚本写的首行。
+    text.starts_with(NOTICES_HEADER).then_some(text)
+}
+
+/// 与 `scripts/third-party-notices.mjs` 写的首行一致。
+const NOTICES_HEADER: &str = "THIRD-PARTY SOFTWARE NOTICES";
+
 command_handler![
     log_client,
     log_set_level,
     log_export,
     window_chrome,
+    third_party_notices,
     digest_list,
     digest,
     settings_schema,

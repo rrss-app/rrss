@@ -125,9 +125,19 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
+      # 第三方许可声明（含静态链接的 WebView2 Loader）按锁定的依赖现场生成，写进前端产物，随资源嵌入 exe。
+      - name: Third-party notices
+        run: node scripts/third-party-notices.mjs --windows apps/desktop/dist/third-party-notices.txt
+
       - name: cargo build --release
         timeout-minutes: 90
-        run: cargo build --release --locked -p rrss-desktop --target $env:TARGET
+        env:
+          RRSS_SKIP_FRONTEND: "1"
+        run: |
+          cargo build --release --locked -p rrss-desktop --target $env:TARGET
+          if (-not (Select-String -Path "target\$env:TARGET\release\rrss.d" -SimpleMatch -Quiet "third-party-notices.txt")) {
+            throw "third-party-notices.txt was not embedded in rrss.exe"
+          }
 
       - name: Check runtime dependencies
         run: |
@@ -140,15 +150,11 @@ jobs:
             throw "rrss.exe 依赖了用户机未必有的 DLL：$($Matches[0].Trim())"
           }
 
-      # 第三方许可声明随包分发（含静态链接的 WebView2 Loader），按锁定的依赖现场生成。
-      - name: Third-party notices
-        run: node scripts/third-party-notices.mjs --windows dist/THIRD-PARTY-NOTICES.txt
-
       - name: Package
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "target\$env:TARGET\release\rrss.exe", LICENSE dist\
-          Compress-Archive -Path dist\rrss.exe, dist\LICENSE, dist\THIRD-PARTY-NOTICES.txt -DestinationPath "dist\$env:ARTIFACT.zip" -CompressionLevel Optimal -Force
+          Copy-Item "target\$env:TARGET\release\rrss.exe" dist\
+          Compress-Archive -Path dist\rrss.exe -DestinationPath "dist\$env:ARTIFACT.zip" -CompressionLevel Optimal -Force
           $hash = (Get-FileHash "dist\$env:ARTIFACT.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $env:ARTIFACT.zip" | Out-File "dist\$env:ARTIFACT.zip.sha256" -Encoding ascii
           Get-ChildItem dist

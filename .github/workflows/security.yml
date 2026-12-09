@@ -3,7 +3,7 @@ name: Security
 # Supply-chain checks for pull requests and pushes that touch dependencies or workflows, plus a weekly sweep
 # for newly published advisories:
 # - cargo-deny: known vulnerabilities (RustSec), licenses and sources of the Rust dependencies (deny.toml);
-#   the same job checks that the third-party notices shipped in release packages still generate (about.toml).
+#   the same job checks that the third-party notices embedded in release builds still generate (about.toml).
 # - zizmor: GitHub Actions security (.github/zizmor.yml).
 # - dependency review: vulnerabilities and licenses of dependencies a pull request adds; only in rrss-app/rrss,
 #   where GitHub provides it for public repositories.
@@ -61,7 +61,7 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Advisories, licenses and sources
         run: cargo-deny --locked check advisories licenses sources
-      # Release packages bundle these notices; generating the Rust part here catches a stale about.toml
+      # Release builds embed these notices; generating the Rust part here catches a stale about.toml
       # clarification (license file checksum) or a license list that drifted from deny.toml before release day.
       - name: Third-party notices still generate
         run: node scripts/third-party-notices.mjs --rust-only "$RUNNER_TEMP/THIRD-PARTY-NOTICES.txt"

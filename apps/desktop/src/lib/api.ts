@@ -423,6 +423,8 @@ export const api = {
   logSetLevel: (detailed: boolean) => invoke<LogStatusView>("log_set_level", { detailed }),
   /** 弹出保存对话框后打包；返回保存位置，取消时为 null。 */
   logExport: () => invoke<string | null>("log_export", { labels: dialogLabels("diag.dialog.title", "diag.dialog.filter") }),
+  /** 第三方许可声明全文；只有发布构建嵌入了，其余（含浏览器预览）为 null。 */
+  thirdPartyNotices: (): Promise<string | null> => isTauri() ? invoke<string | null>("third_party_notices") : Promise.resolve(null),
   /** 自绘标题栏：窗口三键按宿主给的平台样子画；没有宿主（浏览器预览）时为 null，不画三键。 */
   /** 首帧前取一次：设置原值与宿主解析出的界面语言。浏览器预览没有宿主时为 null。 */
   uiLanguage: (): Promise<UiLanguageView | null> => isTauri() ? invoke<UiLanguageView>("ui_language") : Promise.resolve(null),

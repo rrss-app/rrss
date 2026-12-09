@@ -62,7 +62,11 @@
     "factLocal": "文章、搜索索引、摘要与对话都保存在本机",
     "factModels": "模型服务由你选配，摘要、简报与对话按你的设置调用",
     "factKeys": "Ctrl+K 搜索，J / K 选文，Enter 阅读",
-    "license": "MIT 许可 · Windows / Linux"
+    "license": "MIT 许可 · Windows / Linux",
+    "notices": "开源许可",
+    "noticesLoading": "正在读取…",
+    "noticesMissing": "这个构建没有附带第三方许可声明，发布版才有。",
+    "back": "返回"
   },
   "confirm": {
     "close": "关闭",

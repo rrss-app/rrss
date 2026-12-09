@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Builds THIRD-PARTY-NOTICES.txt for release packages: license texts of the Rust crates (cargo-about,
-// configured by about.toml / about.hbs), the frontend packages bundled into the UI, the bundled fonts and,
-// for Windows packages, the WebView2 loader.
+// Builds the license notices that release builds embed in the executable: RRSS's own license, the license
+// texts of the Rust crates (cargo-about, configured by about.toml / about.hbs), the frontend packages bundled
+// into the UI, the bundled fonts and, for Windows builds, the WebView2 loader. The release workflows write it
+// to apps/desktop/dist/third-party-notices.txt before `cargo build`, so Tauri compresses it into the binary
+// with the other frontend assets; the About dialog reads it back. No separate file ships in the packages.
 //
 //   node scripts/third-party-notices.mjs [--windows] [--rust-only] [--offline] <output file>
 //
@@ -131,11 +133,13 @@ function main() {
   }
   checkLicenseLists();
   const parts = [
+    // The host's `third_party_notices` command recognizes the embedded file by this first line.
     "THIRD-PARTY SOFTWARE NOTICES",
     "",
-    "RRSS is licensed under the MIT License (see LICENSE). It includes the third-party software below, each",
-    "under its own license. Generated at release time from the locked dependency versions.",
+    "RRSS includes the third-party software below, each under its own license. Generated at release time",
+    "from the locked dependency versions.",
   ];
+  parts.push(banner("RRSS"), readFileSync(join(ROOT, "LICENSE"), "utf8").trim());
   parts.push(banner("Rust crates"), rustSection({ offline: flags.has("--offline") }));
   if (!flags.has("--rust-only")) {
     parts.push(banner("Frontend packages"), frontendSection());

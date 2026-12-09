@@ -1658,6 +1658,8 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
                 return "/home/user/Documents/rrss-diagnostics-20261105-1432.zip";
               case "log_client":
                 return null;
+              case "third_party_notices":
+                return "example-crate 1.0.0 (MIT)\nhttps://code.example/example-crate";
               case "storage_page":
                 await wait(80);
                 return structuredClone({ ...state.storage, scanned_at: Date.now() });
