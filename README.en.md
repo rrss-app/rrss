@@ -4,10 +4,10 @@
 
 # RRSS
 
-**A local-first, AI-assisted reading hub**
+**RRSS App — A local-first desktop RSS reader and AI reading hub**
 
-Rules filter for you; AI helps you read, understand, and dig deeper.<br>
-Your subscriptions, articles, and conversations all stay on your own computer.
+Rules filter your feeds; AI helps you read, understand, and dig deeper.<br>
+Your subscriptions, articles, and conversations all stay on your own computer (Windows / Linux).
 
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-3b5bdb?style=flat-square)](#getting-started)
 [![license](https://img.shields.io/badge/license-MIT-2f9e44?style=flat-square)](LICENSE)
@@ -16,7 +16,7 @@ Your subscriptions, articles, and conversations all stay on your own computer.
 [![React](https://img.shields.io/badge/React-19-149eca?style=flat-square&logo=react&logoColor=white)](https://react.dev)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%2B%20vec-0f80cc?style=flat-square&logo=sqlite&logoColor=white)](https://sqlite.org)
 
-[Features](#features) · [Getting started](#getting-started) · [Architecture](#architecture) · [Development](#development) · [Docs](#docs)
+[Features](#features) · [Getting started](#getting-started) · [Architecture](#architecture) · [Development](#development) · [Docs](#docs) · [Website](https://rrss-app.github.io)
 
 [简体中文](README.md) · **English**
 
@@ -193,3 +193,5 @@ The documents below are in Chinese.
 ## License
 
 The app is licensed under [MIT](LICENSE). Tauri is MIT / Apache-2.0; the About page preserves the app's MIT notice.
+
+Maintained by [@hsjgsjs](https://github.com/hsjgsjs).

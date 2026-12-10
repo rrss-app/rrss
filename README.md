@@ -4,10 +4,10 @@
 
 # RRSS
 
-**本地优先的智能信息中枢**
+**RRSS App — 本地优先的桌面 RSS 阅读器与智能信息中枢**
 
-规则替你筛选，AI 帮你读完、读懂、追问到底。<br>
-订阅、文章与对话全部保存在你自己的电脑上。
+规则替你筛选订阅，AI 帮你读完、读懂、追问到底。<br>
+订阅源、文章与对话全部保存在你自己的电脑上（Windows / Linux）。
 
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-3b5bdb?style=flat-square)](#快速开始)
 [![license](https://img.shields.io/badge/license-MIT-2f9e44?style=flat-square)](LICENSE)
@@ -16,7 +16,7 @@
 [![React](https://img.shields.io/badge/React-19-149eca?style=flat-square&logo=react&logoColor=white)](https://react.dev)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%2B%20vec-0f80cc?style=flat-square&logo=sqlite&logoColor=white)](https://sqlite.org)
 
-[功能](#功能) · [快速开始](#快速开始) · [架构](#架构) · [开发](#开发) · [文档](#文档)
+[功能](#功能) · [快速开始](#快速开始) · [架构](#架构) · [开发](#开发) · [文档](#文档) · [主页](https://rrss-app.github.io)
 
 **简体中文** · [English](README.en.md)
 
@@ -191,3 +191,5 @@ pnpm --dir apps/desktop dev:desktop
 ## 许可
 
 应用主体采用 [MIT](LICENSE) 许可。Tauri 采用 MIT / Apache-2.0 许可；应用「关于」页保留了 MIT 许可声明。
+
+由 [@hsjgsjs](https://github.com/hsjgsjs) 维护。
