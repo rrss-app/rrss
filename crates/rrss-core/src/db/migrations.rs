@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::{Error, Result};
 
-pub const SCHEMA_VERSION: i32 = 54;
+pub const SCHEMA_VERSION: i32 = 55;
 
 /// 低于此版本的库不能在当前程序里升级。
 pub const MIN_UPGRADE_VERSION: i32 = 33;
@@ -43,6 +43,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         (52, apply_v52),
         (53, apply_v53),
         (54, apply_v54),
+        (55, apply_v55),
     ];
     let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if !(0..=SCHEMA_VERSION).contains(&version) {
@@ -132,6 +133,18 @@ fn apply_v54(conn: &Connection) -> Result<()> {
         if !column_exists(conn, "articles", "lang")? {
             conn.execute_batch("ALTER TABLE articles ADD COLUMN lang TEXT;")?;
         }
+        Ok(())
+    })
+}
+
+/// 避免按 `(article_id, space_id)` 查向量时退化为扫描 `idx_chunks_space`（关联子查询会放大成 O(N×M)）。
+fn apply_v55(conn: &Connection) -> Result<()> {
+    crate::db::atomic_write(conn, |conn| {
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_chunks_article_space_kind
+             ON chunks (article_id, space_id, kind, ordinal)
+             WHERE embedding IS NOT NULL;",
+        )?;
         Ok(())
     })
 }
@@ -927,6 +940,39 @@ mod tests {
             })
             .unwrap();
         assert_eq!(custom, 1);
+    }
+
+    #[test]
+    fn v55_adds_chunk_article_space_kind_index_matching_fresh_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::db::open_at(&dir.path().join("chunk-index.db")).unwrap();
+        let index_sql = || {
+            conn.query_row(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_chunks_article_space_kind'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let fresh = index_sql();
+        conn.execute_batch(
+            "DROP INDEX idx_chunks_article_space_kind;
+             PRAGMA user_version=54;",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let normalize = |sql: &str| {
+            sql.split_whitespace()
+                .collect::<String>()
+                .replace("IFNOTEXISTS", "")
+        };
+        assert_eq!(normalize(&fresh), normalize(&index_sql()));
+        assert_eq!(
+            conn.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
     }
 
     #[test]

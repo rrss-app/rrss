@@ -200,7 +200,19 @@ pub fn parse_interest_reasons(json: Option<&str>) -> Vec<InterestReason> {
 
 /// Recompute in a read snapshot and publish atomically; requires autocommit mode.
 pub fn recompute_interest_boost(conn: &Connection) -> Result<u32> {
-    prepare::run(conn, None)
+    Ok(prepare::run(conn, None)?.count)
+}
+
+/// Recompute interest boosts and report whether any scores, reasons, or hits changed.
+/// Requires autocommit mode.
+pub fn recompute_interest_boost_changed(conn: &Connection) -> Result<bool> {
+    Ok(prepare::run(conn, None)?.changed)
+}
+
+#[derive(Debug, Default)]
+struct BoostOutcome {
+    count: u32,
+    changed: bool,
 }
 
 fn boost_up_to_date(conn: &Connection) -> Result<bool> {
@@ -225,15 +237,18 @@ fn boost_up_to_date(conn: &Connection) -> Result<bool> {
     Ok(stored.as_deref() == Some(boost_signature(&prototypes, threshold, &selected).as_str()))
 }
 
-fn clear_boosts(conn: &Connection) -> Result<u32> {
-    conn.execute("DELETE FROM article_interests", [])?;
-    let n = conn.execute(
+fn clear_boosts(conn: &Connection) -> Result<BoostOutcome> {
+    let removed = conn.execute("DELETE FROM article_interests", [])?;
+    let updated = conn.execute(
         "UPDATE articles SET interest_boost = 0, interest_reasons_json = NULL
          WHERE interest_boost != 0 OR interest_reasons_json IS NOT NULL",
         [],
     )?;
     db::set_setting(conn, INTEREST_BOOST_SIG_KEY, "")?;
-    Ok(n as u32)
+    Ok(BoostOutcome {
+        count: updated as u32,
+        changed: removed > 0 || updated > 0,
+    })
 }
 
 fn hex_sha256(hasher: Sha256) -> String {
@@ -1099,6 +1114,33 @@ mod tests {
         );
         assert_eq!(total_changes(&conn), after_body);
         assert_eq!(article_boost(&conn, focus), boost);
+    }
+
+    #[test]
+    fn recompute_reports_changes_to_results_only() {
+        let (_dir, conn) = open_temp();
+        let (article, _) = seed_matching(&conn, "rust async runtime", "https://lab.example/change");
+        assert!(recompute_interest_boost_changed(&conn).unwrap());
+        let boost = article_boost(&conn, article);
+        assert!(boost > 0);
+        assert_eq!(hit_count(&conn), 1);
+
+        db::set_setting(&conn, INTEREST_BOOST_SIG_KEY, "recheck").unwrap();
+        assert!(!recompute_interest_boost_changed(&conn).unwrap());
+        assert_ne!(stored_sig(&conn).as_deref(), Some("recheck"));
+        assert_eq!(article_boost(&conn, article), boost);
+        assert_eq!(hit_count(&conn), 1);
+
+        // Even a stale hit with no remaining score or reason must invalidate data.
+        conn.execute(
+            "UPDATE articles SET interest_boost=0,interest_reasons_json=NULL WHERE id=?1",
+            [article],
+        )
+        .unwrap();
+        set_boost_enabled(&conn, false).unwrap();
+        assert!(recompute_interest_boost_changed(&conn).unwrap());
+        assert_eq!(hit_count(&conn), 0);
+        assert!(!recompute_interest_boost_changed(&conn).unwrap());
     }
 
     #[test]

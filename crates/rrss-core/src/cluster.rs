@@ -96,10 +96,21 @@ fn calibrate(conn: &Connection, window: i64) -> Result<Calibration> {
     let Some(space) = crate::vector_space::active(conn)? else {
         return Ok(fixed(VECTOR_MIN_SIMILARITY));
     };
-    let mut stmt = conn.prepare("SELECT a.id, COUNT(*) OVER() FROM articles a WHERE a.expires_at IS NULL
-        AND COALESCE(a.published_at,a.created_at)>=?1 AND EXISTS(SELECT 1 FROM chunks c
-            WHERE c.article_id=a.id AND c.kind='title_summary' AND c.space_id=?2 AND c.embedding IS NOT NULL)
-        ORDER BY random() LIMIT ?3")?;
+    // 用 published_at 范围索引 + published_at IS NULL 回退，避免 COALESCE(published_at, created_at) 触发全表扫描。
+    let mut stmt = conn.prepare(
+        "WITH recent AS MATERIALIZED (
+             SELECT id FROM articles WHERE published_at >= ?1 AND expires_at IS NULL
+             UNION ALL
+             SELECT id FROM articles WHERE published_at IS NULL AND created_at >= ?1 AND expires_at IS NULL
+         )
+         SELECT a.id, COUNT(*) OVER()
+         FROM recent a
+         WHERE EXISTS(
+             SELECT 1 FROM chunks c
+             WHERE c.article_id = a.id AND c.kind = 'title_summary' AND c.space_id = ?2 AND c.embedding IS NOT NULL
+         )
+         ORDER BY random() LIMIT ?3",
+    )?;
     let ids = stmt
         .query_map(
             params![window, space.id, CALIBRATION_SAMPLE_ARTICLES],
@@ -134,7 +145,7 @@ fn calibrate(conn: &Connection, window: i64) -> Result<Calibration> {
             cache: stale_cache(conn, key)?,
         });
     }
-    let mut similarities = Vec::new();
+    let mut similarities = Vec::with_capacity(vectors.len() * (vectors.len() - 1) / 2);
     for (i, a) in vectors.iter().enumerate() {
         for b in &vectors[i + 1..] {
             let similarity = 1.0 - cosine_distance(a, b);
@@ -164,11 +175,8 @@ fn calibrate(conn: &Connection, window: i64) -> Result<Calibration> {
     })
 }
 
-fn titles_overlap(a: &str, b: &str) -> bool {
-    let a = crate::simhash::content_tokens(a);
-    let b = crate::simhash::content_tokens(b);
-    let shared = a.intersection(&b).count();
-    shared >= TITLE_MIN_SHARED && shared as f32 >= a.len().min(b.len()) as f32 * TITLE_MIN_OVERLAP
+fn title_overlap_ok(a_len: usize, b_len: usize, shared: usize) -> bool {
+    shared >= TITLE_MIN_SHARED && shared as f32 >= a_len.min(b_len) as f32 * TITLE_MIN_OVERLAP
 }
 
 pub fn backfill_simhash(conn: &Connection, limit: i64) -> Result<u32> {
@@ -234,9 +242,11 @@ fn assign_articles_inner(conn: &Connection, article_ids: &[i64]) -> Result<()> {
     }
     let candidates = {
         let mut stmt = conn.prepare(
-            "SELECT id, simhash, COALESCE(published_at, created_at) FROM articles
-             WHERE expires_at IS NULL AND simhash IS NOT NULL AND simhash != 0
-               AND COALESCE(published_at, created_at) >= ?1
+            "SELECT id, simhash, published_at FROM articles
+             WHERE published_at >= ?1 AND expires_at IS NULL AND simhash IS NOT NULL AND simhash != 0
+             UNION ALL
+             SELECT id, simhash, created_at FROM articles
+             WHERE published_at IS NULL AND created_at >= ?1 AND expires_at IS NULL AND simhash IS NOT NULL AND simhash != 0
              ORDER BY id",
         )?;
         stmt.query_map([window_start], |row| {
@@ -330,10 +340,8 @@ pub fn merge_close_clusters(conn: &Connection) -> Result<u32> {
         let window = now_ms() - CLUSTER_WINDOW_DAYS * MS_PER_DAY;
         let calibration = calibrate(snapshot, window)?;
         let reps = window_representatives(snapshot, window)?;
-        Ok((
-            any_close_pair(snapshot, &reps, calibration.threshold)?,
-            calibration,
-        ))
+        let found = any_close_pair(snapshot, &reps, calibration.threshold)?;
+        Ok((found, calibration))
     })?;
     if !found {
         if calibration.cache.is_some() {
@@ -344,79 +352,126 @@ pub fn merge_close_clusters(conn: &Connection) -> Result<u32> {
     prepare::run(conn, false)
 }
 
-type Representative = (i64, Vec<f32>, ArticleFinger);
+struct WindowCluster {
+    rep_id: i64,
+    tokens: Vec<String>,
+    min_ts: i64,
+    max_ts: i64,
+}
 
-/// 窗口内完全落在窗口里的簇及其代表的标题向量。
-fn window_representatives(conn: &Connection, window: i64) -> Result<Vec<Representative>> {
-    // 窗口内没有任何当前空间的向量时，逐簇查代表向量必然全空。
+const WINDOW_REPRESENTATIVES_SQL: &str = "WITH recent AS MATERIALIZED (
+         SELECT DISTINCT cluster_id
+         FROM (
+             SELECT cluster_id FROM articles
+             WHERE published_at >= ?1 AND expires_at IS NULL AND cluster_id IS NOT NULL
+             UNION ALL
+             SELECT cluster_id FROM articles
+             WHERE published_at IS NULL AND created_at >= ?1 AND expires_at IS NULL AND cluster_id IS NOT NULL
+         )
+     )
+     SELECT c.representative_id,
+            rep.title,
+            MIN(COALESCE(a.published_at, a.created_at)) AS min_ts,
+            MAX(COALESCE(a.published_at, a.created_at)) AS max_ts
+     FROM recent r
+     JOIN clusters c ON c.id = r.cluster_id
+     JOIN articles rep ON rep.id = c.representative_id
+     JOIN articles a ON a.cluster_id = c.id
+     WHERE EXISTS(
+         SELECT 1 FROM chunks ch
+         WHERE ch.article_id = c.representative_id
+           AND ch.space_id = ?2
+           AND ch.embedding IS NOT NULL
+     )
+     GROUP BY c.id
+     HAVING MIN(COALESCE(a.published_at, a.created_at)) >= ?1
+     ORDER BY c.id";
+
+/// 窗口内完全落在窗口里的簇、代表标题词元与时间跨度。
+/// 通过 `idx_articles_published` 仅扫描窗口内文章，一次批量查询拿到候选元数据；仅对共享词元与时间窗命中的候选懒加载向量。
+fn window_representatives(conn: &Connection, window: i64) -> Result<Vec<WindowCluster>> {
     let Some(space) = crate::vector_space::active(conn)? else {
         return Ok(Vec::new());
     };
-    let any_vector: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chunks c JOIN articles a ON a.id=c.article_id
-         WHERE c.space_id=?2 AND c.embedding IS NOT NULL
-           AND COALESCE(a.published_at,a.created_at)>=?1)",
-        params![window, space.id],
-        |r| r.get(0),
-    )?;
-    if !any_vector {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT a.cluster_id
-         FROM articles a
-         WHERE a.expires_at IS NULL AND a.cluster_id IS NOT NULL
-           AND COALESCE(a.published_at, a.created_at) >= ?1
-           AND NOT EXISTS(SELECT 1 FROM articles old WHERE old.cluster_id=a.cluster_id
-               AND COALESCE(old.published_at,old.created_at) < ?1)
-         ORDER BY a.cluster_id",
-    )?;
-    let ids: Vec<i64> = stmt
-        .query_map([window], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut reps = Vec::new();
-    for cid in ids {
-        let Some(rep_id) = representative_id(conn, cid)? else {
+    let mut stmt = conn.prepare(WINDOW_REPRESENTATIVES_SQL)?;
+    let mut clusters = Vec::new();
+    let rows = stmt.query_map(params![window, space.id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, i64>(3)?,
+        ))
+    })?;
+    for row in rows {
+        let (rep_id, title, min_ts, max_ts) = row?;
+        let tokens: Vec<String> = crate::simhash::content_tokens(&title).into_iter().collect();
+        // 实质词元少于最小共享数时永远不可能通过标题重合检查，直接跳过。
+        if tokens.len() < TITLE_MIN_SHARED {
             continue;
-        };
-        let Some(vec) = rag::title_embedding(conn, rep_id)? else {
-            continue;
-        };
-        reps.push((cid, vec, load_finger(conn, rep_id)?));
+        }
+        clusters.push(WindowCluster {
+            rep_id,
+            tokens,
+            min_ts,
+            max_ts,
+        });
     }
-    Ok(reps)
+    Ok(clusters)
 }
 
-/// 两个簇满足合并条件时返回代表标题向量的距离。
-fn close_pair(
-    conn: &Connection,
-    a: &Representative,
-    b: &Representative,
-    threshold: f32,
-) -> Result<Option<f32>> {
-    let distance = cosine_distance(&a.1, &b.1);
-    if !distance.is_finite()
-        || 1.0 - distance <= threshold
-        || !titles_overlap(&a.2.title, &b.2.title)
-    {
-        return Ok(None);
+/// 通过标题词元倒排索引精确定位共享 ≥ `TITLE_MIN_SHARED` 个词元且时间跨度在窗口内的候选对，
+/// 再懒加载代表向量做精确余弦距离与跨源检查；与全两两扫描数学严格等价。
+fn any_close_pair(conn: &Connection, clusters: &[WindowCluster], threshold: f32) -> Result<bool> {
+    if clusters.len() < 2 {
+        return Ok(false);
     }
-    let span: i64 = conn.query_row(
-        "SELECT MAX(COALESCE(published_at,created_at))-
-        MIN(COALESCE(published_at,created_at)) FROM articles WHERE cluster_id IN (?1,?2)",
-        params![a.0, b.0],
-        |r| r.get(0),
-    )?;
-    Ok(
-        (span <= EVENT_WINDOW_DAYS * MS_PER_DAY && compatible_sources(conn, a.2.id, b.2.id)?)
-            .then_some(distance),
-    )
-}
-
-fn any_close_pair(conn: &Connection, reps: &[Representative], threshold: f32) -> Result<bool> {
-    for (i, a) in reps.iter().enumerate() {
-        for b in &reps[i + 1..] {
-            if close_pair(conn, a, b, threshold)?.is_some() {
+    let mut postings: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, cluster) in clusters.iter().enumerate() {
+        for token in &cluster.tokens {
+            postings.entry(token.as_str()).or_default().push(idx);
+        }
+    }
+    let max_span = EVENT_WINDOW_DAYS * MS_PER_DAY;
+    let mut counts: HashMap<usize, usize> = HashMap::new();
+    let mut embeddings: HashMap<i64, Option<Vec<f32>>> = HashMap::new();
+    for (i, a) in clusters.iter().enumerate() {
+        counts.clear();
+        for token in &a.tokens {
+            let list = &postings[token.as_str()];
+            let start = list.partition_point(|&j| j <= i);
+            for &j in &list[start..] {
+                *counts.entry(j).or_insert(0) += 1;
+            }
+        }
+        for (&j, &shared) in &counts {
+            let b = &clusters[j];
+            if !title_overlap_ok(a.tokens.len(), b.tokens.len(), shared) {
+                continue;
+            }
+            if a.max_ts.max(b.max_ts) - a.min_ts.min(b.min_ts) > max_span {
+                continue;
+            }
+            if !embeddings.contains_key(&a.rep_id) {
+                embeddings.insert(a.rep_id, rag::title_embedding(conn, a.rep_id)?);
+            }
+            if embeddings[&a.rep_id].is_none() {
+                break;
+            }
+            if !embeddings.contains_key(&b.rep_id) {
+                embeddings.insert(b.rep_id, rag::title_embedding(conn, b.rep_id)?);
+            }
+            let (Some(vec_a), Some(vec_b)) = (
+                embeddings[&a.rep_id].as_deref(),
+                embeddings[&b.rep_id].as_deref(),
+            ) else {
+                continue;
+            };
+            let distance = cosine_distance(vec_a, vec_b);
+            if !distance.is_finite() || 1.0 - distance <= threshold {
+                continue;
+            }
+            if compatible_sources(conn, a.rep_id, b.rep_id)? {
                 return Ok(true);
             }
         }
@@ -427,9 +482,12 @@ fn any_close_pair(conn: &Connection, reps: &[Representative], threshold: f32) ->
 /// Compare all members, not only the representative: A -> B -> A must not bypass the rule.
 fn compatible_sources(conn: &Connection, a: i64, b: i64) -> Result<bool> {
     Ok(!conn.query_row(
-        "WITH members AS (SELECT id,feed_id,canonical_url FROM articles
-            WHERE id IN (?1,?2) OR cluster_id IN
-                (SELECT cluster_id FROM articles WHERE id IN (?1,?2)))
+        "WITH members AS MATERIALIZED (
+             SELECT id, feed_id, canonical_url FROM articles WHERE id IN (?1, ?2)
+             UNION
+             SELECT id, feed_id, canonical_url FROM articles
+             WHERE cluster_id IN (SELECT cluster_id FROM articles WHERE id IN (?1, ?2) AND cluster_id IS NOT NULL)
+         )
          SELECT EXISTS(SELECT 1 FROM members a JOIN members b ON a.feed_id=b.feed_id AND a.id<b.id
            WHERE NULLIF(a.canonical_url,'') IS NULL OR NULLIF(b.canonical_url,'') IS NULL
                 OR a.canonical_url != b.canonical_url)",
@@ -519,6 +577,7 @@ fn refresh_cluster(conn: &Connection, cluster_id: i64) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn representative_id(conn: &Connection, cluster_id: i64) -> Result<Option<i64>> {
     conn.query_row(
         "SELECT representative_id FROM clusters WHERE id = ?1",
@@ -1071,6 +1130,21 @@ mod tests {
     }
 
     #[test]
+    fn calibration_preserves_strict_cosine_boundary() {
+        let (_dir, conn) = open_temp();
+        let clusters = seed_similar_clusters(&conn, &[1; CALIBRATION_MIN_ARTICLES]);
+        let vector = [1.0, 1.0, 1.0];
+        conn.execute("UPDATE chunks SET embedding=?1", [rag::f32s_to_le(&vector)])
+            .unwrap();
+
+        assert_eq!(merge_close_clusters(&conn).unwrap(), 0);
+        let space = crate::vector_space::active(&conn).unwrap().unwrap();
+        assert_eq!(cached_similarity(&conn, space.id).unwrap(), 1.0);
+        assert_eq!(cluster_members(&conn, clusters[0]).unwrap(), vec![1001]);
+        assert_eq!(cluster_members(&conn, clusters[1]).unwrap(), vec![1002]);
+    }
+
+    #[test]
     fn calibrated_threshold_tracks_space_distribution_and_rejects_high_baseline() {
         let calibrated_similarity = |conn: &Connection, window| -> Result<f32> {
             let calibration = calibrate(conn, window)?;
@@ -1226,5 +1300,184 @@ mod tests {
         for (cid, n) in ids.iter().zip([1, 2, 1]) {
             assert_eq!(cluster_members(&conn, *cid).unwrap().len(), n);
         }
+    }
+
+    #[test]
+    fn inverted_index_preflight_and_merge_handle_many_unrelated_clusters_and_exact_span() {
+        let (_dir, conn) = open_temp();
+        crate::vector_space::seed_active(&conn, "fixture", 4);
+        let space = crate::vector_space::active(&conn).unwrap().unwrap();
+        let now = now_ms();
+        conn.execute_batch(
+            "INSERT INTO feeds(id,url,created_at) VALUES
+             (1,'https://a.example/rss',0),(2,'https://b.example/rss',0);",
+        )
+        .unwrap();
+        let vec_same = rag::f32s_to_le(&[1.0, 0.0, 0.0, 0.0]);
+        // 300 个标题互不重合且向量分散的簇，加上 1 对可合并簇与 1 对超 3 天跨度的簇。
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 1..=300i64 {
+            let feed = if i % 2 == 0 { 1 } else { 2 };
+            let title = format!("alpha{i} beta{i} gamma{i} topic");
+            let a = (i as f32) * 0.73;
+            let b = (i as f32) * 1.91;
+            let vec_i = rag::f32s_to_le(&[a.cos(), a.sin(), b.cos(), b.sin()]);
+            tx.execute(
+                "INSERT INTO clusters(id,label,representative_id,member_count,first_published_at,last_published_at,created_at)
+                 VALUES(?1,?2,?1,1,?3,?3,?3)",
+                params![i, title, now],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO articles(id,feed_id,title,canonical_url,cluster_id,published_at,created_at)
+                 VALUES(?1,?2,?3,?4,?1,?5,?5)",
+                params![i, feed, title, format!("https://a.example/{i}"), now],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO chunks(article_id,ordinal,kind,text,embedding,space_id)
+                 VALUES(?1,0,'title_summary','fixture',?2,?3)",
+                params![i, vec_i, space.id],
+            )
+            .unwrap();
+        }
+        // 可合并的一对（标题共享 >= 2 词元、跨源、同日）与超 3 天的一对（不应合并）。
+        for (id, feed, title, ts) in [
+            (401i64, 1i64, "Rocket launch orbital test mission", now),
+            (
+                402,
+                2,
+                "Rocket launch orbital test update",
+                now - MS_PER_DAY,
+            ),
+            (
+                403,
+                1,
+                "Quantum chip benchmark milestone report",
+                now - 5 * MS_PER_DAY,
+            ),
+            (404, 2, "Quantum chip benchmark milestone summary", now),
+        ] {
+            tx.execute(
+                "INSERT INTO clusters(id,label,representative_id,member_count,first_published_at,last_published_at,created_at)
+                 VALUES(?1,?2,?1,1,?3,?3,?3)",
+                params![id, title, ts],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO articles(id,feed_id,title,canonical_url,cluster_id,published_at,created_at)
+                 VALUES(?1,?2,?3,?4,?1,?5,?5)",
+                params![id, feed, title, format!("https://x.example/{id}"), ts],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO chunks(article_id,ordinal,kind,text,embedding,space_id)
+                 VALUES(?1,0,'title_summary','fixture',?2,?3)",
+                params![id, vec_same, space.id],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        assert_eq!(merge_close_clusters(&conn).unwrap(), 1);
+        assert_eq!(cluster_members(&conn, 401).unwrap(), vec![402, 401]);
+        assert_eq!(cluster_members(&conn, 403).unwrap(), vec![403]);
+        assert_eq!(cluster_members(&conn, 404).unwrap(), vec![404]);
+        // 第二轮无候选直接快速返回 0。
+        assert_eq!(merge_close_clusters(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn cluster_preflight_and_vector_queries_use_indexed_plans() {
+        let (_dir, conn) = open_temp();
+        crate::vector_space::seed_active(&conn, "fixture", 4);
+        let space = crate::vector_space::active(&conn).unwrap().unwrap();
+        let now = now_ms();
+        let window = now - CLUSTER_WINDOW_DAYS * MS_PER_DAY;
+        conn.execute(
+            "INSERT INTO feeds(id,url,created_at) VALUES(1,'https://plan.example/rss',0)",
+            [],
+        )
+        .unwrap();
+        let vec = rag::f32s_to_le(&[1.0, 0.0, 0.0, 0.0]);
+        for id in 1..=20i64 {
+            conn.execute(
+                "INSERT INTO clusters(id,label,representative_id,member_count,first_published_at,last_published_at,created_at)
+                 VALUES(?1,'label',?1,1,?2,?2,?2)",
+                params![id, now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO articles(id,feed_id,title,cluster_id,published_at,created_at)
+                 VALUES(?1,1,'Sample headline story',?1,?2,?3)",
+                params![id, if id == 1 { None } else { Some(now) }, now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO chunks(article_id,ordinal,kind,text,embedding,space_id)
+                 VALUES(?1,0,'title_summary','t',?2,?3),(?1,1,'body','b',?2,?3)",
+                params![id, vec, space.id],
+            )
+            .unwrap();
+        }
+        let explain = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> String {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .query_map(p, |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join(" | ")
+        };
+
+        let reps_plan = explain(WINDOW_REPRESENTATIVES_SQL, &[&window, &space.id]);
+        assert!(
+            reps_plan.contains("idx_chunks_article_space_kind"),
+            "window_representatives must use idx_chunks_article_space_kind: {reps_plan}"
+        );
+        assert!(
+            !reps_plan.contains("idx_chunks_space"),
+            "window_representatives must not scan idx_chunks_space: {reps_plan}"
+        );
+        assert!(
+            reps_plan.contains("idx_articles_published"),
+            "window_representatives must filter recent articles via idx_articles_published: {reps_plan}"
+        );
+        assert!(
+            !reps_plan.contains("SCAN articles"),
+            "window_representatives must not full-scan articles: {reps_plan}"
+        );
+
+        let cal_sql = rag::selected_article_vectors_since_sql(window);
+        let cal_plan = explain(&cal_sql, &[&(-100i64), &space.id, &window]);
+        assert!(
+            cal_plan.contains("idx_chunks_article_space_kind"),
+            "calibrate vector load must use idx_chunks_article_space_kind: {cal_plan}"
+        );
+        assert!(
+            !cal_plan.contains("idx_chunks_space"),
+            "calibrate vector load must not scan idx_chunks_space: {cal_plan}"
+        );
+        assert!(
+            cal_plan.contains("idx_articles_published"),
+            "calibrate vector load must filter recent articles via idx_articles_published: {cal_plan}"
+        );
+        assert!(
+            !cal_plan.contains("SCAN articles"),
+            "calibrate vector load must not full-scan articles: {cal_plan}"
+        );
+
+        let title_sql = format!(
+            "SELECT c.embedding FROM articles a JOIN chunks c ON c.id = {} WHERE a.id = ?1",
+            rag::SELECTED_CHUNK_SQL
+        );
+        let title_plan = explain(&title_sql, &[&1i64, &space.id]);
+        assert!(
+            title_plan.contains("idx_chunks_article_space_kind"),
+            "title_embedding must use idx_chunks_article_space_kind: {title_plan}"
+        );
+        assert!(
+            !title_plan.contains("idx_chunks_space"),
+            "title_embedding must not scan idx_chunks_space: {title_plan}"
+        );
     }
 }

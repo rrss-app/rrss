@@ -260,7 +260,7 @@ impl Plan {
         self.signature = "recheck".into();
         Ok(true)
     }
-    fn publish(&self, conn: &Connection, change: Option<Change>) -> Result<u32> {
+    fn publish(&self, conn: &Connection, change: Option<Change>) -> Result<BoostOutcome> {
         match change {
             Some(Change::Enabled(id, value)) => {
                 conn.execute(
@@ -277,20 +277,23 @@ impl Plan {
             // The app wakes the existing local job after this configuration
             // commits. Keep the last complete derived rows until it rebuilds.
             db::set_setting(conn, INTEREST_BOOST_SIG_KEY, &self.signature)?;
-            return Ok(0);
+            return Ok(BoostOutcome::default());
         }
         if self.signature.is_empty() {
             return clear_boosts(conn);
         }
         let ids = serde_json::to_string(&self.rows.iter().map(|r| r.id).collect::<Vec<_>>())
             .expect("article ids");
-        conn.execute("DELETE FROM article_interests WHERE article_id NOT IN (SELECT value FROM json_each(?1))", [&ids])?;
-        conn.execute(
+        let mut changed = conn.execute(
+            "DELETE FROM article_interests WHERE article_id NOT IN (SELECT value FROM json_each(?1))",
+            [&ids],
+        )? > 0;
+        changed |= conn.execute(
             "UPDATE articles SET interest_boost=0,interest_reasons_json=NULL
             WHERE (interest_boost!=0 OR interest_reasons_json IS NOT NULL)
             AND id NOT IN (SELECT value FROM json_each(?1))",
             [&ids],
-        )?;
+        )? > 0;
         let mut update = conn.prepare_cached(
             "UPDATE articles SET interest_boost=?2,interest_reasons_json=?3
             WHERE id=?1 AND (interest_boost IS NOT ?2 OR interest_reasons_json IS NOT ?3)",
@@ -305,28 +308,31 @@ impl Plan {
             WHERE weight IS NOT excluded.weight",
         )?;
         for row in &self.rows {
-            update.execute(params![row.id, row.boost, row.json])?;
+            changed |= update.execute(params![row.id, row.boost, row.json])? > 0;
             let interests =
                 serde_json::to_string(&row.hits.iter().map(|h| h.0).collect::<Vec<_>>())
                     .expect("interest ids");
-            remove.execute(params![row.id, interests])?;
+            changed |= remove.execute(params![row.id, interests])? > 0;
             for (id, weight) in &row.hits {
-                hit.execute(params![row.id, id, weight])?;
+                changed |= hit.execute(params![row.id, id, weight])? > 0;
             }
         }
         db::set_setting(conn, INTEREST_BOOST_SIG_KEY, &self.signature)?;
-        Ok(self.rows.iter().filter(|r| r.boost > 0).count() as u32)
+        Ok(BoostOutcome {
+            count: self.rows.iter().filter(|r| r.boost > 0).count() as u32,
+            changed,
+        })
     }
 }
 
-pub(super) fn run(conn: &Connection, change: Option<Change>) -> Result<u32> {
+pub(super) fn run(conn: &Connection, change: Option<Change>) -> Result<BoostOutcome> {
     run_with(conn, change, || Ok(()))
 }
 pub(super) fn run_with(
     conn: &Connection,
     change: Option<Change>,
     between: impl Fn() -> Result<()>,
-) -> Result<u32> {
+) -> Result<BoostOutcome> {
     db::require_autocommit(conn, "interest recomputation")?;
     for _ in 0..3 {
         let plan = db::read_snapshot(conn, |conn| {
@@ -336,7 +342,7 @@ pub(super) fn run_with(
             Plan::prepare(conn, change).map(Some)
         })?;
         let Some(mut plan) = plan else {
-            return Ok(0);
+            return Ok(BoostOutcome::default());
         };
         between()?;
         let result = db::atomic_write(conn, |conn| {

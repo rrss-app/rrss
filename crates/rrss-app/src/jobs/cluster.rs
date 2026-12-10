@@ -5,21 +5,31 @@ use anyhow::Result;
 use super::spawn_db;
 
 pub async fn run_cluster_jobs(db_path: &Path) -> Result<()> {
+    run_cluster_jobs_checked(db_path).await.map(|_| ())
+}
+
+pub(crate) async fn run_cluster_jobs_checked(db_path: &Path) -> Result<bool> {
     let path = db_path.to_path_buf();
     spawn_db(path, |conn| {
-        rrss_core::cluster::rebuild_if_needed(&conn)?;
-        rrss_core::backfill_simhash(&conn, rrss_core::cluster::BACKFILL_BATCH)?;
-        rrss_core::assign_unclustered(&conn, rrss_core::cluster::BACKFILL_BATCH)?;
-        rrss_core::merge_close_clusters(&conn)?;
-        Ok(())
+        let rebuilt = rrss_core::cluster::rebuild_if_needed(&conn)?;
+        let backfilled = rrss_core::backfill_simhash(&conn, rrss_core::cluster::BACKFILL_BATCH)?;
+        let assigned = rrss_core::assign_unclustered(&conn, rrss_core::cluster::BACKFILL_BATCH)?;
+        let merged = rrss_core::merge_close_clusters(&conn)?;
+        Ok(rebuilt || backfilled > 0 || assigned > 0 || merged > 0)
     })
     .await
 }
 
 pub async fn run_interest_boost(db_path: &Path) -> Result<()> {
+    run_interest_boost_checked(db_path).await.map(|_| ())
+}
+
+pub(crate) async fn run_interest_boost_checked(db_path: &Path) -> Result<bool> {
     let path = db_path.to_path_buf();
-    spawn_db(path, |conn| rrss_core::recompute_interest_boost(&conn)).await?;
-    Ok(())
+    spawn_db(path, |conn| {
+        rrss_core::interests::recompute_interest_boost_changed(&conn)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -124,7 +134,8 @@ mod tests {
             .query_row("SELECT anchor_id FROM threads", [], |r| r.get(0))
             .unwrap();
         assert_eq!(anchor, 1);
-        run_cluster_jobs(&path).await.unwrap();
+        assert!(!run_cluster_jobs_checked(&path).await.unwrap());
+        assert!(!run_interest_boost_checked(&path).await.unwrap());
         assert_eq!(snapshot(), rebuilt);
     }
 }

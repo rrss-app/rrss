@@ -499,6 +499,8 @@ CREATE INDEX idx_interests_space ON interests(space_id);
 CREATE INDEX idx_memories_space ON memories(space_id);
 
 CREATE INDEX idx_chunks_article ON chunks (article_id);
+CREATE INDEX idx_chunks_article_space_kind ON chunks (article_id, space_id, kind, ordinal)
+    WHERE embedding IS NOT NULL;
 
 CREATE TABLE article_interests (
     article_id  INTEGER NOT NULL REFERENCES articles (id) ON DELETE CASCADE,

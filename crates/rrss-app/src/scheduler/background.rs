@@ -734,9 +734,11 @@ async fn execute(shared: Arc<Shared>, job: Job) -> Result<JobOutcome> {
         !*shared.stop.borrow(),
         rrss_core::Error::Jobs(rrss_core::error::JobFailure::RuntimeStopped)
     );
-    if job == Job::Clusters {
-        jobs::rank::repair_missing(&shared.path).await?;
-    }
+    let repaired = if job == Job::Clusters {
+        jobs::rank::repair_missing(&shared.path).await?
+    } else {
+        false
+    };
     if matches!(job, Job::Clusters | Job::Interests) {
         let available = crate::jobs::spawn_db(shared.path.clone(), |conn| {
             Ok(rrss_core::vector_space::active(conn)?.is_none_or(|space| space.state == "active"))
@@ -778,13 +780,16 @@ async fn execute(shared: Arc<Shared>, job: Job) -> Result<JobOutcome> {
             }
         }
         Job::Clusters => {
-            jobs::run_cluster_jobs(&shared.path).await?;
-            Ok(JobOutcome::changed(false))
+            let clustered = jobs::run_cluster_jobs_checked(&shared.path).await?;
+            Ok(JobOutcome {
+                changed: repaired || clustered,
+                more: false,
+            })
         }
-        Job::Interests => {
-            jobs::run_interest_boost(&shared.path).await?;
-            Ok(JobOutcome::changed(false))
-        }
+        Job::Interests => Ok(JobOutcome {
+            changed: jobs::run_interest_boost_checked(&shared.path).await?,
+            more: false,
+        }),
         Job::Housekeeping => Ok(JobOutcome {
             changed: jobs::run_housekeeping(&shared.path).await?,
             more: false,

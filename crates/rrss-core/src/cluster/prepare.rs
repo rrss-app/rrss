@@ -237,6 +237,8 @@ impl Graph {
         }
     }
     fn merge(&mut self, window: i64, threshold: f32) -> u32 {
+        use std::ops::Bound;
+
         let reps: Vec<_> = self
             .groups
             .values()
@@ -249,55 +251,143 @@ impl Graph {
             })
             .map(|g| g.id)
             .collect();
+        let mut tokens_cache: HashMap<i64, Vec<String>> = HashMap::new();
+        let mut postings: HashMap<String, BTreeSet<usize>> = HashMap::new();
+        for (idx, &cid) in reps.iter().enumerate() {
+            let rep = self.groups[&cid].representative.unwrap();
+            let tokens = tokens_cache.entry(rep).or_insert_with(|| {
+                crate::simhash::content_tokens(&self.articles[&rep].title)
+                    .into_iter()
+                    .collect()
+            });
+            if tokens.len() >= TITLE_MIN_SHARED {
+                for token in tokens.iter() {
+                    postings.entry(token.clone()).or_default().insert(idx);
+                }
+            }
+        }
+        let max_span = EVENT_WINDOW_DAYS * MS_PER_DAY;
+        let empty = Vec::new();
         let mut merged = 0;
+        let mut candidates: BTreeMap<usize, usize> = BTreeMap::new();
         for (i, &a) in reps.iter().enumerate() {
             if !self.groups.contains_key(&a) {
                 continue;
             }
-            for &b in &reps[i + 1..] {
-                let Some(other) = self.groups.get(&b) else {
-                    continue;
+            let mut cursor = i;
+            loop {
+                let Some(ra) = self.groups.get(&a).and_then(|g| g.representative) else {
+                    break;
                 };
-                let (ra, rb) = (
-                    self.groups[&a].representative.unwrap(),
-                    other.representative.unwrap(),
-                );
-                let empty = Vec::new();
-                let distance = cosine_distance(
-                    self.vectors.get(&ra).unwrap_or(&empty),
-                    self.vectors.get(&rb).unwrap_or(&empty),
-                );
-                if !distance.is_finite()
-                    || 1.0 - distance <= threshold
-                    || !titles_overlap(&self.articles[&ra].title, &self.articles[&rb].title)
-                    || !self.source_compatible(ra, rb)
-                {
-                    continue;
+                let tokens_a = tokens_cache
+                    .entry(ra)
+                    .or_insert_with(|| {
+                        crate::simhash::content_tokens(&self.articles[&ra].title)
+                            .into_iter()
+                            .collect()
+                    })
+                    .clone();
+                if tokens_a.len() < TITLE_MIN_SHARED {
+                    break;
                 }
-                let times: Vec<_> = self.members[&a]
-                    .iter()
-                    .chain(&self.members[&b])
-                    .map(|id| self.articles[id].time())
-                    .collect();
-                if times.iter().max().unwrap() - times.iter().min().unwrap()
-                    > EVENT_WINDOW_DAYS * MS_PER_DAY
-                {
-                    continue;
+                candidates.clear();
+                for token in &tokens_a {
+                    if let Some(indices) = postings.get(token) {
+                        for &j in indices.range((Bound::Excluded(cursor), Bound::Unbounded)) {
+                            *candidates.entry(j).or_insert(0) += 1;
+                        }
+                    }
                 }
-                let (survivor, loser) = if self.members[&a].len() >= self.members[&b].len() {
-                    (a, b)
-                } else {
-                    (b, a)
-                };
-                let moving = self.members.remove(&loser).unwrap();
-                for id in &moving {
-                    self.articles.get_mut(id).unwrap().cluster = Some(survivor);
+                let mut rep_changed = false;
+                let mut a_lost = false;
+                for (&j, &shared) in &candidates {
+                    cursor = j;
+                    let b = reps[j];
+                    let Some(other) = self.groups.get(&b) else {
+                        continue;
+                    };
+                    let rb = other.representative.unwrap();
+                    let len_b = tokens_cache.get(&rb).map_or(0, Vec::len);
+                    if !title_overlap_ok(tokens_a.len(), len_b, shared) {
+                        continue;
+                    }
+                    let mut min_t = i64::MAX;
+                    let mut max_t = i64::MIN;
+                    for id in self.members[&a].iter().chain(&self.members[&b]) {
+                        let t = self.articles[id].time();
+                        min_t = min_t.min(t);
+                        max_t = max_t.max(t);
+                    }
+                    if max_t - min_t > max_span {
+                        continue;
+                    }
+                    let distance = cosine_distance(
+                        self.vectors.get(&ra).unwrap_or(&empty),
+                        self.vectors.get(&rb).unwrap_or(&empty),
+                    );
+                    if !distance.is_finite()
+                        || 1.0 - distance <= threshold
+                        || !self.source_compatible(ra, rb)
+                    {
+                        continue;
+                    }
+                    let (survivor, loser, survivor_idx, loser_idx, old_survivor_rep, loser_rep) =
+                        if self.members[&a].len() >= self.members[&b].len() {
+                            (a, b, i, j, ra, rb)
+                        } else {
+                            (b, a, j, i, rb, ra)
+                        };
+                    let moving = self.members.remove(&loser).unwrap();
+                    for id in &moving {
+                        self.articles.get_mut(id).unwrap().cluster = Some(survivor);
+                    }
+                    self.members.entry(survivor).or_default().extend(moving);
+                    self.groups.remove(&loser);
+                    self.refresh(survivor);
+                    merged += 1;
+                    // 把被吞并簇从倒排表移除；若留存簇代表易主，同步更新其词元索引。
+                    if let Some(loser_tokens) = tokens_cache.get(&loser_rep) {
+                        for token in loser_tokens {
+                            if let Some(set) = postings.get_mut(token) {
+                                set.remove(&loser_idx);
+                            }
+                        }
+                    }
+                    let new_survivor_rep = self.groups[&survivor].representative;
+                    if new_survivor_rep != Some(old_survivor_rep) {
+                        if let Some(old_tokens) = tokens_cache.get(&old_survivor_rep) {
+                            for token in old_tokens {
+                                if let Some(set) = postings.get_mut(token) {
+                                    set.remove(&survivor_idx);
+                                }
+                            }
+                        }
+                        if let Some(new_rep) = new_survivor_rep {
+                            let new_tokens = tokens_cache.entry(new_rep).or_insert_with(|| {
+                                crate::simhash::content_tokens(&self.articles[&new_rep].title)
+                                    .into_iter()
+                                    .collect()
+                            });
+                            if new_tokens.len() >= TITLE_MIN_SHARED {
+                                for token in new_tokens.iter() {
+                                    postings
+                                        .entry(token.clone())
+                                        .or_default()
+                                        .insert(survivor_idx);
+                                }
+                            }
+                        }
+                        if survivor == a {
+                            rep_changed = true;
+                            break;
+                        }
+                    }
+                    if loser == a {
+                        a_lost = true;
+                        break;
+                    }
                 }
-                self.members.entry(survivor).or_default().extend(moving);
-                self.groups.remove(&loser);
-                self.refresh(survivor);
-                merged += 1;
-                if loser == a {
+                if a_lost || !rep_changed {
                     break;
                 }
             }

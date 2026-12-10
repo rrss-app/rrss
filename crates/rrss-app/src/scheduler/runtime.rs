@@ -309,17 +309,6 @@ impl Scheduler {
         tokio::spawn(shared.work.scope(drive(shared.clone())));
         tokio::spawn(shared.work.scope(run_icons(shared.clone())));
         tokio::spawn(shared.work.scope(super::background::drive(shared.clone())));
-        let images = shared.clone();
-        tokio::spawn(shared.work.scope(async move {
-            let mut stop = images.stop.subscribe();
-            if let Some(data_dir) = images.path.parent() {
-                tokio::select! {
-                    biased;
-                    _ = stop.wait_for(|stopped| *stopped) => {},
-                    _ = crate::image_preload::run(&images.path, data_dir, &images.network) => {},
-                }
-            }
-        }));
         Self {
             _lifetime: Arc::new(Lifetime(shared.clone())),
             shared,

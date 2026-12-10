@@ -687,6 +687,99 @@ fn cluster_summaries_follow_summary_batches_with_independent_pause_recovery() {
 }
 
 #[tokio::test]
+async fn rank_repair_and_cluster_assignment_run_in_the_same_round() {
+    let (_dir, path) = crate::scheduler::tests::fixture();
+    let conn = db::open_at(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO feeds(id,url,created_at) VALUES(1,'https://cluster.example/rss',0);
+         INSERT INTO articles(id,feed_id,title,created_at)
+         VALUES(1,1,'Local library opens downtown',0)",
+    )
+    .unwrap();
+    let scheduler = Scheduler::create(NetworkClients::new(&path)).unwrap();
+    let version = scheduler.request_background().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), scheduler.wait_background(version))
+        .await
+        .unwrap()
+        .unwrap();
+    let (ranked, clustered): (bool, bool) = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM article_rank WHERE article_id=1), cluster_id IS NOT NULL
+             FROM articles WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(scheduler.shutdown().await);
+    assert!(
+        ranked && clustered,
+        "ranked={ranked}, clustered={clustered}"
+    );
+}
+
+#[tokio::test]
+async fn removing_the_last_interest_hit_emits_a_data_event() {
+    use crate::scheduler::SchedulerEvent;
+    use rrss_core::{cluster, interests, rag};
+
+    let (_dir, path) = crate::scheduler::tests::fixture();
+    let conn = db::open_at(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO feeds(id,url,created_at) VALUES(1,'https://interest.example/rss',0);
+         INSERT INTO articles(id,feed_id,title,created_at,cluster_id,simhash)
+         VALUES(1,1,'Local library opens downtown',0,1,123);
+         INSERT INTO clusters(id,label,representative_id,created_at) VALUES(1,'fixture',1,0);
+         INSERT INTO vector_spaces(id,base_url,model,dims,prefix_version,normalized,state,created_at)
+         VALUES(1,'','fixture',3,1,0,'active',0);
+         INSERT INTO chunks(id,article_id,ordinal,kind,text)
+         VALUES(1,1,0,'title_summary','fixture')",
+    )
+    .unwrap();
+    db::set_setting(
+        &conn,
+        cluster::ALGORITHM_VERSION_KEY,
+        cluster::ALGORITHM_VERSION,
+    )
+    .unwrap();
+    rrss_focus::store::update(&conn, &[1], rrss_core::feeds::now_ms()).unwrap();
+    rag::set_chunk_embedding(&conn, 1, "fixture", &[1.0, 0.0, 0.0]).unwrap();
+    let interest = interests::insert_interest(&conn, "Local libraries", "manual").unwrap();
+    rag::set_interest_embedding(&conn, interest, &[1.0, 0.0, 0.0]).unwrap();
+    assert_eq!(interests::recompute_interest_boost(&conn).unwrap(), 1);
+    rag::set_interest_embedding(&conn, interest, &[0.0, 1.0, 0.0]).unwrap();
+
+    let scheduler = Scheduler::create(NetworkClients::new(&path)).unwrap();
+    let (send, mut events) = mpsc::unbounded_channel();
+    let _subscription = scheduler.subscribe(move |event| {
+        if let SchedulerEvent::Feed(event) = event
+            && event.status == "derived"
+        {
+            let _ = send.send(());
+        }
+    });
+    let version = scheduler.request_background().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), scheduler.wait_background(version))
+        .await
+        .unwrap()
+        .unwrap();
+    let results: (i64, Option<String>, i64) = conn
+        .query_row(
+            "SELECT interest_boost, interest_reasons_json, (SELECT COUNT(*) FROM article_interests)
+             FROM articles WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(results, (0, None, 0));
+    let event = tokio::time::timeout(Duration::from_secs(3), events.recv()).await;
+    assert!(scheduler.shutdown().await);
+    assert_eq!(
+        event.expect("interest removal should invalidate data"),
+        Some(())
+    );
+}
+
+#[tokio::test]
 async fn manual_job_result_channel_retains_domain_codes() {
     let (_dir, path) = crate::scheduler::tests::fixture();
     let scheduler = Scheduler::create(NetworkClients::new(&path)).unwrap();

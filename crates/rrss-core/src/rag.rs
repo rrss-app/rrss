@@ -759,19 +759,37 @@ pub(crate) fn load_selected_article_vectors(
     load_selected_article_vectors_since(conn, threshold, i64::MIN)
 }
 
+pub(crate) fn selected_article_vectors_since_sql(since: i64) -> String {
+    if since > i64::MIN {
+        format!(
+            "WITH recent AS MATERIALIZED (
+                 SELECT id FROM articles WHERE published_at >= ?3 AND expires_at IS NULL AND score > ?1
+                 UNION ALL
+                 SELECT id FROM articles WHERE published_at IS NULL AND created_at >= ?3 AND expires_at IS NULL AND score > ?1
+             )
+             SELECT a.id, c.embedding
+             FROM recent a
+             JOIN chunks c ON c.id = {SELECTED_CHUNK_SQL}
+             ORDER BY a.id",
+        )
+    } else {
+        format!(
+            "SELECT a.id, c.embedding
+             FROM articles a
+             JOIN chunks c ON c.id = {SELECTED_CHUNK_SQL}
+             WHERE a.expires_at IS NULL AND a.score > ?1
+               AND COALESCE(a.published_at,a.created_at)>=?3
+             ORDER BY a.id",
+        )
+    }
+}
+
 pub(crate) fn load_selected_article_vectors_since(
     conn: &Connection,
     threshold: i64,
     since: i64,
 ) -> Result<Vec<SelectedArticle>> {
-    let sql = format!(
-        "SELECT a.id, c.embedding
-         FROM articles a
-         JOIN chunks c ON c.id = {SELECTED_CHUNK_SQL}
-         WHERE a.expires_at IS NULL AND a.score > ?1
-           AND COALESCE(a.published_at,a.created_at)>=?3
-         ORDER BY a.id",
-    );
+    let sql = selected_article_vectors_since_sql(since);
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         params![

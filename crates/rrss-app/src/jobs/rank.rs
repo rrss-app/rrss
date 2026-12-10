@@ -133,12 +133,16 @@ impl Drop for Unfinished<'_> {
 
 /// Repair only committed articles missed by incremental ranking. This is local
 /// recovery and must never schedule a model batch.
-pub(crate) async fn repair_missing(path: &Path) -> anyhow::Result<()> {
+pub(crate) async fn repair_missing(path: &Path) -> anyhow::Result<bool> {
     spawn_db(path.to_owned(), |conn| {
         let ids = conn.prepare("SELECT a.id FROM articles a LEFT JOIN article_rank r ON r.article_id=a.id WHERE r.article_id IS NULL LIMIT 256")?
             .query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
-        if !ids.is_empty() { store::update(conn, &ids, rrss_core::feeds::now_ms())?; }
-        Ok(())
+        if !ids.is_empty() {
+            store::update(conn, &ids, rrss_core::feeds::now_ms())?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }).await
 }
 
