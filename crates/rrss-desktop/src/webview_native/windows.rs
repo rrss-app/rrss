@@ -246,6 +246,61 @@ pub(super) fn tray_restore(webview: &Webview) {
 
 /// tauri-build 把 `icons/icon.ico`（16–256 px 多尺寸）嵌进 exe 时用的资源 ID。
 const APP_ICON_RESOURCE: u16 = 32512;
+const MAIN_WINDOW_SUBCLASS_ID: usize = 0x5252_5353;
+
+/// `tao` 的无边框 `WM_NCCALCSIZE` 处理没有检查 `IsIconic`：最小化/还原过渡时它仍按常规或最大化
+/// 窗口改写 `NCCALCSIZE_PARAMS.rgrc[0]` 并返回 0，导致 Windows DWM 动画期间丢掉子 WebView2 合成层、
+/// 整窗露出底层宿主 GDI 位图（白屏/纯色空白）。在最小化或折叠矩形上直接交给 `DefWindowProcW`，
+/// 既保留无边框阴影、圆角与原生最小化动画，又彻底消除空白闪烁。
+pub(super) fn prepare_main_window(window: &tauri::WebviewWindow) {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+
+    let Ok(hwnd) = window.hwnd() else { return };
+    unsafe {
+        if !SetWindowSubclass(hwnd, Some(main_window_subclass), MAIN_WINDOW_SUBCLASS_ID, 0)
+            .as_bool()
+        {
+            tracing::warn!(
+                error = %std::io::Error::last_os_error(),
+                "SetWindowSubclass for main window failed"
+            );
+        }
+    }
+}
+
+unsafe extern "system" fn main_window_subclass(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, IsIconic, NCCALCSIZE_PARAMS, WM_NCCALCSIZE, WM_NCDESTROY,
+    };
+
+    unsafe {
+        match msg {
+            WM_NCCALCSIZE if wparam.0 != 0 && lparam.0 != 0 => {
+                let rect = (*(lparam.0 as *const NCCALCSIZE_PARAMS)).rgrc[0];
+                let collapsed =
+                    rect.left <= -30_000 || rect.right <= rect.left || rect.bottom <= rect.top;
+                if IsIconic(hwnd).as_bool() || collapsed {
+                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                } else {
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+            }
+            WM_NCDESTROY => {
+                let _ = RemoveWindowSubclass(hwnd, Some(main_window_subclass), id);
+                DefSubclassProc(hwnd, msg, wparam, lparam)
+            }
+            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+        }
+    }
+}
 
 /// 按窗口当前 DPI，从 exe 内嵌的多尺寸图标里取任务栏（大）与标题栏（小）两种尺寸，
 /// 让系统用现成的那一层，而不是把 256 px 位图临时缩小。取不到时保留 Tauri 设的图标。

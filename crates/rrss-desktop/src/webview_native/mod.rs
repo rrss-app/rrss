@@ -34,6 +34,7 @@ mod native {
         Ok(())
     }
     pub fn window_icons(_: &tauri::WebviewWindow) {}
+    pub fn prepare_main_window(_: &tauri::WebviewWindow) {}
     pub fn tray_hide(_: &tauri::Webview) {}
     pub fn tray_restore(_: &tauri::Webview) {}
     pub fn page_title(_: tauri::webview::PlatformWebview) -> Result<Option<String>, UiError> {
@@ -59,6 +60,43 @@ pub fn tray_restore(webview: &tauri::Webview) {
 /// 「R。」的细笔画会糊；这里改用 exe 内嵌的多尺寸图标。其他平台沿用 Tauri 默认。
 pub fn window_icons(window: &tauri::WebviewWindow) {
     native::window_icons(window)
+}
+
+/// 与 `apps/desktop/src/styles/tokens.css` 的 `--surface` 保持一致，避免冷启动或拖动缩放边缘闪白。
+const SURFACE_LIGHT: tauri::window::Color = tauri::window::Color(0xF3, 0xF1, 0xEC, 0xFF);
+const SURFACE_DARK: tauri::window::Color = tauri::window::Color(0x18, 0x19, 0x1B, 0xFF);
+
+pub fn surface_color(theme_pref: &str, system: Option<tauri::Theme>) -> tauri::window::Color {
+    let dark = match theme_pref {
+        "dark" => true,
+        "light" => false,
+        _ => matches!(system, Some(tauri::Theme::Dark)),
+    };
+    if dark { SURFACE_DARK } else { SURFACE_LIGHT }
+}
+
+/// 同步主窗口与主 WebView 的底层填充色，匹配当前浅/深色主题。窗口与页面分开取：主窗口挂上原网页
+/// 子 webview 后不再是 `WebviewWindow`，按它去取会落空。
+pub fn sync_window_theme(app: &tauri::AppHandle, theme_pref: &str, system: Option<tauri::Theme>) {
+    let Some(window) = app.get_window("main") else {
+        return;
+    };
+    let resolved = system.or_else(|| window.theme().ok());
+    let color = surface_color(theme_pref, resolved);
+    if let Err(error) = window.set_background_color(Some(color)) {
+        tracing::warn!(%error, "sync main window background color");
+    }
+    if let Some(webview) = app.get_webview("main")
+        && let Err(error) = webview.set_background_color(Some(color))
+    {
+        tracing::warn!(%error, "sync main webview background color");
+    }
+}
+
+/// 初始化主窗口底色与原生窗口修补（Windows 修复最小化时 `WM_NCCALCSIZE` 触发的空白闪烁）。
+pub fn prepare_main_window(window: &tauri::WebviewWindow, theme_pref: &str) {
+    sync_window_theme(window.app_handle(), theme_pref, None);
+    native::prepare_main_window(window);
 }
 
 pub async fn page_title(webview: &tauri::Webview) -> Result<Option<String>, UiError> {
@@ -266,7 +304,7 @@ pub fn download_handler(
 
 #[cfg(test)]
 mod tests {
-    use super::{ACTIONS, known_action};
+    use super::{ACTIONS, SURFACE_DARK, SURFACE_LIGHT, known_action, surface_color};
 
     #[test]
     fn web_view_actions_are_whitelisted() {
@@ -276,5 +314,26 @@ mod tests {
         for action in ["reader", "unknown", "", "BACK", "close-window"] {
             assert!(!known_action(action), "{action}");
         }
+    }
+
+    #[test]
+    fn surface_color_matches_preference_and_system_fallback() {
+        assert_eq!(
+            surface_color("dark", Some(tauri::Theme::Light)),
+            SURFACE_DARK
+        );
+        assert_eq!(
+            surface_color("light", Some(tauri::Theme::Dark)),
+            SURFACE_LIGHT
+        );
+        assert_eq!(
+            surface_color("system", Some(tauri::Theme::Dark)),
+            SURFACE_DARK
+        );
+        assert_eq!(
+            surface_color("system", Some(tauri::Theme::Light)),
+            SURFACE_LIGHT
+        );
+        assert_eq!(surface_color("system", None), SURFACE_LIGHT);
     }
 }

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rrss_app::network::NetworkClients;
 use rrss_app::queries;
@@ -17,6 +17,46 @@ pub use commands::*;
 pub use events::TauriChatSink;
 pub use protocol::media_payload;
 pub use state::{AppState, tool_path};
+
+/// 主窗口当前主题偏好（`"system"` / `"light"` / `"dark"`），供系统深浅色切换时决定是否同步底色。
+pub struct WindowTheme(Mutex<String>);
+
+impl WindowTheme {
+    fn new(pref: String) -> Self {
+        Self(Mutex::new(pref))
+    }
+
+    pub fn get(&self) -> String {
+        self.0
+            .lock()
+            .map(|slot| slot.clone())
+            .unwrap_or_else(|_| "system".into())
+    }
+
+    pub fn set(&self, pref: String) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = pref;
+        }
+    }
+}
+
+/// 记录上次下发给主页面的非零物理尺寸，避免从最小化还原到同一尺寸时重复调用 `set_bounds`。
+struct MainWebviewSize(Mutex<Option<tauri::PhysicalSize<u32>>>);
+
+impl MainWebviewSize {
+    fn should_fit(&self, size: tauri::PhysicalSize<u32>) -> bool {
+        match self.0.lock() {
+            Ok(mut last) => {
+                if *last == Some(size) {
+                    return false;
+                }
+                *last = Some(size);
+                true
+            }
+            Err(_) => true,
+        }
+    }
+}
 
 /// 让主页面铺满窗口客户区。只在窗口有实际尺寸时调用，最小化的 0×0 不传进来。
 fn fit_main_webview(window: &tauri::Window, size: tauri::PhysicalSize<u32>) {
@@ -43,9 +83,12 @@ pub fn run() -> anyhow::Result<()> {
         tracing::info!(ok = result.ok, message = %result.message, "pending restore handled");
     }
     rrss_core::backup::before_upgrade(&db_path, &data_dir, rrss_app::actions::APP_VERSION)?;
-    let close_action = {
+    let (close_action, theme_pref) = {
         let conn = db::open_at(&db_path)?;
-        rrss_app::window_close::action(&conn)?
+        (
+            rrss_app::window_close::action(&conn)?,
+            db::theme_preference(&conn)?,
+        )
     };
     let network = NetworkClients::new(&db_path);
 
@@ -54,6 +97,7 @@ pub fn run() -> anyhow::Result<()> {
         &uuid::Uuid::new_v4().to_string(),
     ));
     let protocol_db = db_path.clone();
+    let initial_theme = theme_pref.clone();
     // 单实例要最先注册：再次启动时不开第二个进程，唤回已有窗口。
     mcp_debug::attach(
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -62,6 +106,8 @@ pub fn run() -> anyhow::Result<()> {
     )
     .manage(web_windows)
     .manage(tray::Tray::new(close_action))
+    .manage(WindowTheme::new(theme_pref))
+    .manage(MainWebviewSize(Mutex::new(None)))
     .on_window_event(|window, event| {
         if window.label() != "main" {
             return;
@@ -85,7 +131,13 @@ pub fn run() -> anyhow::Result<()> {
                         );
                     }
                 } else {
-                    fit_main_webview(window, *size);
+                    if window
+                        .app_handle()
+                        .state::<MainWebviewSize>()
+                        .should_fit(*size)
+                    {
+                        fit_main_webview(window, *size);
+                    }
                     if !tray.is_hidden() {
                         let minimized = window.is_minimized().unwrap_or(false);
                         tray::set_presence(
@@ -103,6 +155,12 @@ pub fn run() -> anyhow::Result<()> {
                 let tray = window.app_handle().state::<tray::Tray>();
                 if !tray.is_hidden() && !window.is_minimized().unwrap_or(false) {
                     tray::set_presence(window.app_handle(), rrss_app::views::WindowPresence::Shown);
+                }
+            }
+            tauri::WindowEvent::ThemeChanged(theme) => {
+                let pref = window.app_handle().state::<WindowTheme>().get();
+                if pref == "system" {
+                    webview_native::sync_window_theme(window.app_handle(), &pref, Some(*theme));
                 }
             }
             _ => {}
@@ -263,6 +321,7 @@ pub fn run() -> anyhow::Result<()> {
         )?;
         if let Some(main) = app.get_webview_window("main") {
             webview_native::window_icons(&main);
+            webview_native::prepare_main_window(&main, &initial_theme);
         }
         // 开了多 webview（`unstable`）后，主页面是按窗口比例自动缩放的子 webview。Windows 最小化时
         // 窗口报 0×0，自动缩放会把整页缩成 0×0、还原时再撑开，表现为最小化 / 还原时闪一下，

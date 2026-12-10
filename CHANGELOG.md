@@ -23,6 +23,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 - Reading an article no longer nudges the page slightly downward when a background feed refresh finishes, related reading loads, or you switch back to the window while the top paragraph is mostly scrolled out of view.
 - Automatic list title translation no longer leaves titles in the original language when one part of a batch fails. Titles the service did translate are kept, missing or malformed ones are retried in smaller groups, and titles that still fail are retried a few more times after a short wait. After a pause (daily budget spent or the service refusing requests) the titles on screen are requested again without scrolling away and back.
 - Hiding to the system tray or minimizing now keeps the app genuinely idle in the background: on Windows, WebView2 enters low-memory hidden mode (Efficiency Mode), idle periodic checks stop waking the interface, and hidden windows no longer record false article exposures, run background title translations, or tick minute clocks. Reading sessions finish and flush cleanly when hiding to the tray or quitting, resume on the next real interaction without creating false short-bounce signals, and the window close button no longer stays stuck in its red hover highlight after restoring from the tray.
+- Minimizing and restoring the borderless window on Windows (via the titlebar button or the taskbar icon) no longer flashes a blank frame, and the window and WebView background stay matched to the active light or dark theme.
 
 ### Security
 

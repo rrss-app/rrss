@@ -146,12 +146,17 @@ pub async fn set_setting(
         return crate::tray::save_close_setting(&app, state.db_path.clone(), value).await;
     }
     let reschedule = id == rrss_core::fetch_interval::SETTING;
+    let sync_theme = id == rrss_core::db::THEME_PREFERENCE_KEY;
     let saved = with_db("set_setting", state.db_path.clone(), move |conn| {
         rrss_app::actions::set_setting(conn, &id, &value).map_err(UiError::from)
     })
     .await?;
     if reschedule {
         state.scheduler.reschedule();
+    }
+    if sync_theme {
+        app.state::<crate::WindowTheme>().set(saved.value.clone());
+        crate::webview_native::sync_window_theme(&app, &saved.value, None);
     }
     Ok(saved)
 }
