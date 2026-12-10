@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { markCloseReceived } from "./lib/closeTiming";
 import { i18n, useTranslation } from "./i18n";
 import { useFeedUpdates } from "./app/useFeedUpdates";
@@ -45,11 +45,10 @@ import { backupKeys, backupQueryOptions } from "./settings/backupQuery";
 import { settingsChanged, type SettingsEditState } from "./settings/editState";
 import type { AskOptions, SettingsTabId } from "./settings/SettingsPanel";
 import type { ReaderCitationSource, ReaderHostHandle, ReaderOpenOptions, ReaderReturnPoint } from "./features/reader";
-import { CommandPalette } from "./features/search";
 import { ChatActivity, ChatContextMeter, ChatModelChip, ChatPane, Composer, JumpToLatest, LinkPreview, createDraftStore, createJumpController, useConversationRuntime } from "./features/chat";
 import { DigestScreen } from "./features/digest";
 import { FocusScreen, FocusTraining, SetupChecklistReopen, columnName, createFocusSession, type FocusNotice, type FocusTrainingHandle } from "./features/focus";
-import { FocusColumnScreen, FocusReader, FocusSettings, type ReaderList } from "./app/FocusAdapters";
+import { FocusColumnScreen, FocusCommandPalette, FocusReader, FocusSettings, type ReaderList } from "./app/FocusAdapters";
 import { AddFeedDialog, FeedsScreen, createFeedsSession } from "./features/feeds";
 import { useReaderCitations } from "./app/useReaderCitations";
 import { Sidebar, type MainView, type SidebarHandle } from "./app/Sidebar";
@@ -132,7 +131,12 @@ function DesktopShell() {
   const [columnId, setColumnId] = useState<string | null>(null);
   const [feedsPaused, setFeedsPaused] = useState(false);
   useFeedUpdates(queries, focus, column, feedsSession, columnId !== null, setToast, setFeedsPaused);
-  const columnTitle = columnName(useQuery(feedQueryOptions()).data, columnId);
+  // 只在打开栏目时订阅该栏目的标题标量；未开栏目或仅刷新抓取时间时不触发根壳重渲染。
+  const columnTitle = useQuery({
+    ...feedQueryOptions(),
+    enabled: columnId !== null,
+    select: (tree) => columnName(tree, columnId),
+  }).data ?? "";
   const [readerList, setReaderList] = useState<ReaderList>("focus");
   const readerListRef = useRef<ReaderList>("focus");
   const readerOwner = useRef(focus);
@@ -188,7 +192,7 @@ function DesktopShell() {
     },
     onClosed: (id) => {
       if (id === "web-warning") webLinks.cancel();
-      if (id === "settings") { setConnectSeed(false); setSettingsAnchor(undefined); primeSettingsPages(queries); }
+      if (id === "settings") { setConnectSeed(false); setSettingsAnchor(undefined); }
       if (id === "feed-edit") setEditFeed(null);
       // 阅读期间保留当前条目供上下篇定位，返回未读列表时按宿主范围重读。
       if (id === "reader") {
@@ -363,15 +367,15 @@ function DesktopShell() {
     drafts.addCitations(current.current.view === "digest" ? digestContext.current : drafts.threadContext(current.current.threadId), [citation]);
   }, [drafts]);
 
-  // 根壳只订阅外观这个低频标量，不订阅焦点文章数组。
+  // 根壳只订阅外观这个低频标量，不订阅焦点文章数组或订阅源数组。
   const savedTheme = useSyncExternalStore(focus.subscribe, () => focus.getRanking().theme || "system");
-  const feeds = useSyncExternalStore(focus.subscribe, () => focus.getSnapshot().feeds);
   const [theme, setTheme] = useState(savedTheme);
   useEffect(() => { setTheme(savedTheme); document.documentElement.dataset.theme = savedTheme; }, [savedTheme]);
+  // 设置页各分类改在首次/重新打开设置时预热，避免启动阶段无条件拉取 11 路设置查询并产生 5 分钟定时唤醒。
+  const settingsOpen = stack.includes("settings");
   useEffect(() => {
-    const prefetch = window.setTimeout(() => primeSettingsPages(queries), 800);
-    return () => window.clearTimeout(prefetch);
-  }, [queries]);
+    if (settingsOpen) primeSettingsPages(queries);
+  }, [settingsOpen, queries]);
   // 后台驻留：托盘菜单文字由前端给；宿主拦下关闭后弹关闭询问。托盘唤回同步统一走 useFeedUpdates。
   const openOverlay = useRef(open);
   openOverlay.current = open;
@@ -496,9 +500,15 @@ function DesktopShell() {
     } catch (err) { setToast({ message: formatNotice(t("notice.sendFailed"), err) }); return false; }
   };
 
+  const editWebRule = useCallback((domain: string, url: string) => {
+    setSiteRuleSeed({ domain, url });
+    setSettingsTab("web");
+    open("settings");
+  }, [open]);
+  const webLinksValue = useMemo(() => ({ ...webLinks.context, editRule: editWebRule }), [webLinks.context, editWebRule]);
   const replyingHere = chat.isReplyingTo(threadId, chatContext);
   const webCovered = top !== "web-warning" || commandPaletteOpen || !!webLinks.menu || !!pendingLeave || stack.includes("confirm");
-  return <WebLinksContext.Provider value={{ ...webLinks.context, editRule: (domain, url) => { setSiteRuleSeed({ domain, url }); setSettingsTab("web"); open("settings"); } }}><div className="shell" data-web-embedded={webLinks.windows.embedded ? "" : undefined}>
+  return <WebLinksContext.Provider value={webLinksValue}><div className="shell" data-web-embedded={webLinks.windows.embedded ? "" : undefined}>
     <Sidebar ref={sidebarRef} view={view} threadId={threadId} inert={trapBackground} feeds={feedsSession} feedsReturn={feedsReturn} onEditFeed={openFeedEdit} onView={setView} onThread={selectThread} onThreadTitle={onThreadTitle}
       onSearch={openSearch} onSettings={openSettings} onTitleSettings={managePool} onAsk={askThreadAction} onAbout={openAbout} onAddFeed={openSubscribe}
       columnId={columnId} onOpenColumn={openColumn} onColumnGone={onColumnGone} notify={setToast} />
@@ -610,8 +620,8 @@ function DesktopShell() {
     {shownToast.value && <Toast message={shownToast.value.message} holdMs={shownToast.value.holdMs} actionLabel={shownToast.value.actionLabel}
       onAction={shownToast.value.onAction} secondaryLabel={shownToast.value.secondaryLabel} onSecondary={shownToast.value.onSecondary}
       leaving={shownToast.leaving} onDismiss={() => setToast(null)} />}
-    <CommandPalette rootRef={searchRootRef} open={commandPaletteOpen} topmost={modalTop === "search"} keepAlive={searchAway} returnTo={searchReturnId}
-      region={stack.length === 0 ? "main" : "window"} feeds={feeds}
+    <FocusCommandPalette focus={focus} rootRef={searchRootRef} open={commandPaletteOpen} topmost={modalTop === "search"} keepAlive={searchAway} returnTo={searchReturnId}
+      region={stack.length === 0 ? "main" : "window"}
       onClose={closeSearch} onSearch={focus.search} onHitBlocks={api.searchHitBlocks}
       onReadingMinutes={readPreviewMinutes}
       onOpen={(id, search) => { setSearchAway(true); void openArticle(id, { skipNav: true, search }); }}

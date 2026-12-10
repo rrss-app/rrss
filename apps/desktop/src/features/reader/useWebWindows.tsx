@@ -151,10 +151,10 @@ export function useWebWindows({ show, close, notify, openLink, openExtracted }: 
     if (slotReady.current && latestBounds.current) return Promise.resolve(latestBounds.current);
     return new Promise<WebViewBounds | null>(resolve => { boundsWait.current = resolve; });
   };
-  const reusable = (url: string) => {
+  const reusable = useCallback((url: string) => {
     const live = liveRef.current;
     return !!live && !closed.current.has(live.label) && (live.openedUrl === url || live.url === url);
-  };
+  }, []);
   const runLaunch = async (url: string, ticket: number) => {
     if (ticket !== generation.current) return;
     opening.current = true;
@@ -215,7 +215,7 @@ export function useWebWindows({ show, close, notify, openLink, openExtracted }: 
       if (ticket === generation.current) showPanel({ url, phase: "error", error: formatNotice("", error), failure: asUiError(error) });
     }
   };
-  const extract = async () => {
+  const extract = useCallback(async () => {
     const live = liveRef.current;
     if (!live || extractingRef.current || closed.current.has(live.label)) return null;
     const ticket = epoch.current;
@@ -231,8 +231,8 @@ export function useWebWindows({ show, close, notify, openLink, openExtracted }: 
       if (ticket === epoch.current && liveRef.current?.url === url) callbacks.current.notify({ message: formatNotice(i18n.t("webWindow.extractFailedPrefix", { ns: "reader" }), error) });
       return null;
     } finally { extractingRef.current = null; setExtracting(null); }
-  };
-  const matches = (url: string) => reusable(url);
+  }, [receiveVerification]);
+  const extractUrl = useCallback(async (url: string) => (reusable(url) ? extract() : null), [reusable, extract]);
   const release = useCallback(() => {
     const live = liveRef.current;
     if (!live && !boundsWait.current && !opening.current) return;
@@ -253,8 +253,8 @@ export function useWebWindows({ show, close, notify, openLink, openExtracted }: 
   }, [clearVerification, dropWait]);
   return {
     verification, extracting, embedded, panel, current, extract,
-    hasWindow: matches,
-    extractUrl: async (url: string) => matches(url) ? extract() : null,
+    hasWindow: reusable,
+    extractUrl,
     abandon: () => {
       const live = liveRef.current;
       if (!live) return;

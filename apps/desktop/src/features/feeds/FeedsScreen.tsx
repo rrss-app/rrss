@@ -85,6 +85,10 @@ export const FeedsScreen = memo(function FeedsScreen({ session, active, onOpen, 
   const singleFeed = state.scope.startsWith("feed:");
 
   useEffect(() => { session.start(); }, [session]);
+  useEffect(() => {
+    session.setActive(active);
+    return () => session.setActive(false);
+  }, [session, active]);
   useRetainedScroll(root, active);
   // 切回这个主栏目：新内容淡入并上移 4px，旧内容不做退场。
   useViewEnter(root, active);

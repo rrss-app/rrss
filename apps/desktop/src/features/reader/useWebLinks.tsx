@@ -65,12 +65,20 @@ export function useWebLinks({ openReader, openExtracted, prepareCitation, notify
       if (ticket === generation.current) callbacks.current.notify({ message: formatNotice(i18n.t("webLinks.checkFailedPrefix", { ns: "reader" }), error) });
     }
   }, [client, perform]);
-  const context = useMemo(() => ({ open: openContentLink, menu: (target: WebLinkTarget, anchor: MenuAnchor, opener: HTMLAnchorElement) => setMenu({ ...target, anchor, opener }) }), [openContentLink]);
+  const openMenu = useCallback((target: WebLinkTarget, anchor: MenuAnchor, opener: HTMLAnchorElement) => {
+    setMenu({ ...target, anchor, opener });
+  }, []);
+  const context = useMemo(() => ({
+    open: openContentLink,
+    menu: openMenu,
+    hasWindow: windows.hasWindow,
+    extract: windows.extractUrl,
+  }), [openContentLink, openMenu, windows.hasWindow, windows.extractUrl]);
   const run = (mode: WebOpenMode) => { if (menu) void openContentLink(menu.href, menu.text, mode); setMenu(null); };
   return {
     warning, windows, cancel: () => { cancel(); windows.cancel(); }, openContentLink,
     proceed: () => { if (!warning) return; const action = warning; if (action.mode === "web") setWarning(null); else closeWarning(); void perform(action); },
-    context: { ...context, hasWindow: windows.hasWindow, extract: windows.extractUrl },
+    context,
     menu: menu ? <FloatingMenu anchor={menu.anchor} restoreFocusTo={menu.opener} boundary={menu.opener.closest<HTMLElement>(".drawer-body, .scroll")} label={t("webLinks.menu.label")} className="reader-context-menu web-link-menu" onClose={() => setMenu(null)}>
       <div className="web-link-address">{menu.href}</div>
       <button type="button" role="menuitem" onClick={() => run("reader")}>{t("webLinks.menu.reader")}<small>{t("webLinks.menu.readerHint")}</small></button>

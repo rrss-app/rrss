@@ -452,3 +452,52 @@ it("a card dislike veils in place, can be undone, pauses while held, then swaps 
     expect(ids()).toEqual([1, 4]);
   } finally { vi.useRealTimers(); }
 });
+
+it("skips feeds publish when only volatile fetch timestamps change, and defers background sync while hidden", async () => {
+  const makeTree = (lastFetchedAt: number, title = "Alpha") => ({
+    folders: [],
+    uncategorized: [{
+      id: 1, title, icon_href: "", url: "https://a.example/rss",
+      error: null, noisy: false, folder_id: 0, retention_days: null, interval_minutes: null,
+      last_fetched_at: lastFetchedAt, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false,
+    }],
+    folder_combo: [],
+  });
+  const focus = vi.spyOn(api, "focus").mockResolvedValue(TWO_ARTICLE_PAGE);
+  const readFeeds = vi.fn().mockResolvedValue(makeTree(100));
+  session = createFocusSession(vi.fn(), readFeeds);
+  session.start();
+  await flushUpdates();
+
+  const initialFeeds = session.getSnapshot().feeds;
+  const listener = vi.fn();
+  const stop = session.subscribe(listener);
+
+  // Hide view: backgroundChanged with only last_fetched_at change neither notifies listeners nor queries focus.
+  session.setVisible(false);
+  const callsWhileHidden = focus.mock.calls.length;
+  await session.backgroundChanged(makeTree(200));
+  expect(focus.mock.calls.length).toBe(callsWhileHidden);
+  expect(session.getSnapshot().feeds).toBe(initialFeeds);
+  expect(listener).not.toHaveBeenCalled();
+
+  // Rename feed: updates feeds reference, still defers focus query; adoptLatest wins over background priority.
+  await session.adoptLatest(makeTree(300, "Alpha Renamed"));
+  expect(focus.mock.calls.length).toBe(callsWhileHidden);
+  expect(session.getSnapshot().feeds[0].title).toBe("Alpha Renamed");
+  expect(listener).toHaveBeenCalledTimes(1);
+
+  // A later lower-priority update keeps adoptLatest pending, but its newer tree stays applied.
+  await session.backgroundChanged(makeTree(400, "Alpha Latest"));
+  expect(focus.mock.calls.length).toBe(callsWhileHidden);
+  expect(session.getSnapshot().feeds[0].title).toBe("Alpha Latest");
+
+  // Returning to visible executes the single deferred adoptLatest once, without replaying an older tree.
+  focus.mockResolvedValueOnce({ ...TWO_ARTICLE_PAGE, articles: [focusRow(9, "Fresh Top")] });
+  session.setVisible(true);
+  await flushUpdates();
+  expect(focus.mock.calls.length).toBe(callsWhileHidden + 1);
+  expect(session.getSnapshot().page?.articles[0].id).toBe(9);
+  expect(session.getSnapshot().feeds[0].title).toBe("Alpha Latest");
+  stop();
+});

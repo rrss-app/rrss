@@ -1,22 +1,32 @@
-import { forwardRef, useMemo, type ComponentProps } from "react";
+import { forwardRef, useMemo, useSyncExternalStore, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ReaderHost, type ReaderHostHandle } from "../features/reader";
-import { FocusScreen, useFocusRanking, useFocusSnapshot, type FocusSession } from "../features/focus";
-import { scopeTitle, scopeUnread, useFeedsSession, type FeedsSession } from "../features/feeds";
+import { FocusScreen, useFocusRanking, type FocusSession } from "../features/focus";
+import { scopeTitle, scopeUnread, type FeedsSession } from "../features/feeds";
+import { CommandPalette } from "../features/search";
 import { useTranslation } from "../i18n";
+import type { FeedView } from "../lib/api";
 import { feedQueryOptions } from "../lib/feedQuery";
 import { SettingsPanel } from "../settings/SettingsPanel";
 
 /** 阅读器的上下篇跟随打开它的列表：主焦点、栏目或订阅时间线。 */
 export type ReaderList = "focus" | "column" | "feeds";
 
-/** 跨域适配只在使用者处订阅快照，根壳不复制文章列表。 */
+const EMPTY_FEEDS: FeedView[] = [];
+
+/** 跨域适配只在使用者处订阅快照，根壳不复制文章列表；阅读器关闭时不因后台刷源重渲染。 */
 export const FocusReader = forwardRef<ReaderHostHandle, Omit<ComponentProps<typeof ReaderHost>, "nav" | "listVia" | "listTitle" | "onReadChange" | "onToggleStar" | "onRate" | "onDislike"> & { focus: FocusSession; column: FocusSession; feeds: FeedsSession; list: ReaderList; columnName: string; onRateArticle: ComponentProps<typeof ReaderHost>["onRate"]; onDislikeArticle: ComponentProps<typeof ReaderHost>["onDislike"] }>(function FocusReader({ focus, column, feeds, list, columnName, onRateArticle, onDislikeArticle, ...props }, ref) {
   const { t } = useTranslation("focus");
-  useFocusSnapshot(focus);
-  useFocusSnapshot(column);
-  const feedsState = useFeedsSession(feeds);
-  const tree = useQuery(feedQueryOptions()).data;
+  const active = props.open;
+  useSyncExternalStore(focus.subscribe, () => (active && list === "focus" ? focus.getSnapshot() : null));
+  useSyncExternalStore(column.subscribe, () => (active && list === "column" ? column.getSnapshot() : null));
+  const feedsState = useSyncExternalStore(feeds.subscribe, () => (active && list === "feeds" ? feeds.getSnapshot() : null));
+  const feedsScope = feedsState?.scope ?? "";
+  const feedsTitle = useQuery({
+    ...feedQueryOptions(),
+    enabled: active && list === "feeds",
+    select: (tree) => scopeTitle(tree, feedsScope).name,
+  }).data ?? "";
   const source = list === "column" ? column : focus;
   const feedsNav = () => { const s = feeds.getSnapshot(); return { articles: s.articles, hasMore: s.hasMore, loadingMore: s.loadingMore, scope: s.listScope, revision: s.revision }; };
   const nav = list === "feeds"
@@ -30,18 +40,27 @@ export const FocusReader = forwardRef<ReaderHostHandle, Omit<ComponentProps<type
     return ok;
   };
   const listVia = list === "feeds" ? "feeds" : list === "column" ? "focus_column" : "focus";
-  const listTitle = list === "feeds" ? scopeTitle(tree, feedsState.scope).name : list === "column" ? columnName || t("reader.columnFallback") : t("reader.focusTitle");
+  const listTitle = list === "feeds" ? feedsTitle : list === "column" ? columnName || t("reader.columnFallback") : t("reader.focusTitle");
   return <ReaderHost {...props} ref={ref} nav={nav} listVia={listVia} listTitle={listTitle}
     onReadChange={setRead} onToggleStar={toggleStar}
     onRate={onRateArticle} onDislike={onDislikeArticle} />;
 });
 
-/** 栏目页：刊头的篇数用订阅树的文件夹未读数，订阅栏的计数只在这里订阅，根壳不跟着重绘。 */
+/** 栏目页：刊头的篇数用订阅树的文件夹未读数，只订阅该栏目的未读标量，避免随订阅页翻页或计数无关变化重绘。 */
 export function FocusColumnScreen({ feeds, scope, name, ...props }: Omit<ComponentProps<typeof FocusScreen>, "column" | "surface"> & { feeds: FeedsSession; scope: string; name: string }) {
-  const { counts } = useFeedsSession(feeds);
-  const unread = counts ? scopeUnread(counts, scope) : undefined;
+  const unread = useSyncExternalStore(feeds.subscribe, () => {
+    const counts = feeds.getSnapshot().counts;
+    return counts ? scopeUnread(counts, scope) : undefined;
+  });
   const heading = useMemo(() => ({ scope, name, unread }), [scope, name, unread]);
   return <FocusScreen {...props} surface="focus_column" column={heading} />;
+}
+
+/** 搜索浮层只在打开或保活期间订阅来源列表，不把 feeds 订阅泄漏到根壳。 */
+export function FocusCommandPalette({ focus, ...props }: Omit<ComponentProps<typeof CommandPalette>, "feeds"> & { focus: FocusSession }) {
+  const alive = props.open || props.keepAlive;
+  const feeds = useSyncExternalStore(focus.subscribe, () => (alive ? focus.getSnapshot().feeds : EMPTY_FEEDS));
+  return <CommandPalette {...props} feeds={feeds} />;
 }
 
 export function FocusSettings({ focus, ...props }: Omit<ComponentProps<typeof SettingsPanel>, "ranking" | "onRanking" | "onChanged"> & { focus: FocusSession }) {

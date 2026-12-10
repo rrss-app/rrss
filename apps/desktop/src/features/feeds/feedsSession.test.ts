@@ -218,3 +218,41 @@ it("keeps the saved scope when an update arrives during initial settings loading
   expect(session.getSnapshot().listScope).toBe("unread");
   expect(feedsPage.mock.calls.every(call => call[0] === "folder:7")).toBe(true);
 });
+
+it("defers feedsPage during background invalidate while inactive and refreshes once on reactivation", async () => {
+  const feedsPage = vi.fn(() => pageOf([1, 2]));
+  box.api!.handle("settingsSchema", () => schema());
+  box.api!.handle("feedsPage", feedsPage);
+  box.api!.handle("feedCounts", () => emptyCounts);
+  session.start();
+  await flushUpdates();
+  expect(feedsPage).toHaveBeenCalledTimes(1);
+
+  session.setActive(false);
+  const countsBefore = box.api!.callCount("feedCounts");
+  await session.invalidate();
+  expect(feedsPage).toHaveBeenCalledTimes(1);
+  expect(box.api!.callCount("feedCounts")).toBe(countsBefore + 1);
+
+  session.setActive(true);
+  await flushUpdates();
+  expect(feedsPage).toHaveBeenCalledTimes(2);
+});
+
+it("waits for the saved scope before the reactivation catch-up", async () => {
+  const settings = deferred<ReturnType<typeof schema>>();
+  const feedsPage = vi.fn((scope: string) => pageOf([9], { scope }));
+  box.api!.handle("settingsSchema", () => settings.promise);
+  box.api!.handle("feedCounts", () => emptyCounts);
+  box.api!.handle("feedsPage", feedsPage);
+  session.start();
+  session.setActive(false);
+  await session.invalidate();
+  session.setActive(true);
+  settings.resolve(schema("folder:7", "unread"));
+  await flushUpdates();
+  expect(session.getSnapshot().scope).toBe("folder:7");
+  expect(session.getSnapshot().listScope).toBe("unread");
+  expect(feedsPage).toHaveBeenCalled();
+  expect(feedsPage.mock.calls.every(call => call[0] === "folder:7")).toBe(true);
+});

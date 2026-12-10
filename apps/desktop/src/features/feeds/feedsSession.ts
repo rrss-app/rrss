@@ -40,6 +40,8 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
   const listeners = new Set<() => void>();
   let generation = 0;
   let started = false;
+  let visible = true;
+  let stale = false;
   let initialLoad: Promise<void> = Promise.resolve();
   let moreRequest: Promise<void> | null = null;
   let writes: Promise<void> = Promise.resolve();
@@ -116,10 +118,21 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
     }
   }
 
+  const sameCounts = (a: FeedCountsView | null, b: FeedCountsView) => {
+    if (!a || a.total !== b.total || a.feeds.length !== b.feeds.length || a.folders.length !== b.folders.length) return false;
+    for (let i = 0; i < a.feeds.length; i += 1) {
+      if (a.feeds[i].id !== b.feeds[i].id || a.feeds[i].unread !== b.feeds[i].unread) return false;
+    }
+    for (let i = 0; i < a.folders.length; i += 1) {
+      if (a.folders[i].id !== b.folders[i].id || a.folders[i].unread !== b.folders[i].unread) return false;
+    }
+    return true;
+  };
+
   async function loadCounts(gen: number) {
     try {
       const counts = await api.feedCounts();
-      if (current(gen)) publish({ counts });
+      if (current(gen) && !sameCounts(state.counts, counts)) publish({ counts });
     } catch (err) {
       if (current(gen)) notify({ message: formatNotice(i18n.t("session.loadFailed", { ns: "feeds" }), err) });
     }
@@ -168,6 +181,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
   }
 
   function setScope(scope: string, listScope?: string) {
+    stale = false;
     const gen = switchTo(scope, listScope ?? state.listScope);
     persist("feeds_scope", scope);
     if (listScope !== undefined) persist("feeds_list_scope", listScope);
@@ -179,6 +193,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
   }
 
   function setListScope(listScope: string) {
+    stale = false;
     const gen = switchTo(state.scope, listScope);
     persist("feeds_list_scope", listScope);
     return loadPage(gen);
@@ -186,6 +201,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
 
   /** 抓取或改动隐藏后重读：其他范围的缓存都可能过期，只留当前视图等首页核对。 */
   function refresh() {
+    stale = false;
     cache.clear();
     const gen = arm({ restoreTop: scrollTop });
     return Promise.all([loadPage(gen), loadCounts(gen)]).then(() => undefined);
@@ -241,8 +257,22 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
     noteScroll: (top: number) => { scrollTop = top; },
     /** 侧栏「订阅」项的总数在进入订阅模式前也要有，只刷新计数、不取文章。 */
     refreshCounts: () => loadCounts(generation),
+    /** 订阅页是否处于当前前台：隐藏期间只记脏并刷新未读数，切回前台时再补一次文章页请求。 */
+    setActive(on: boolean) {
+      visible = on;
+      if (on && started && stale) {
+        stale = false;
+        // 与 invalidate 一样：补拉不能打断首次读取保存的范围与筛选。
+        void initialLoad.then(refresh);
+      }
+    },
     invalidate: async () => {
       if (!started) return loadCounts(generation);
+      if (!visible) {
+        stale = true;
+        cache.clear();
+        return loadCounts(generation);
+      }
       // A feed event must not cancel the first read of the saved scope/filter.
       await initialLoad;
       return refresh();

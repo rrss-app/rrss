@@ -39,18 +39,36 @@ export function WindowControls() {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let frame = 0;
+    let inflight = false;
+    let pending = false;
     const sync = () => {
-      windowControls.isMaximized().then((value) => { if (!disposed) setMaximized(value); }).catch(() => {});
+      if (disposed) return;
+      if (inflight) { pending = true; return; }
+      inflight = true;
+      windowControls.isMaximized()
+        .then((value) => { if (!disposed) setMaximized(value); })
+        .catch(() => {})
+        .finally(() => {
+          inflight = false;
+          if (!disposed && pending) { pending = false; sync(); }
+        });
+    };
+    // 拖拽缩放窗口时高频触发 tauri://resize，按帧合并并保证至多一次在途 is_maximized IPC。
+    const scheduleSync = () => {
+      if (disposed || frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; sync(); });
     };
     api.windowChrome().then((chrome) => {
       if (disposed || !chrome) return;
       document.documentElement.dataset.chrome = chrome.controls;
       setStyle(chrome.controls);
       sync();
-      return windowControls.onResized(sync).then((stop) => { if (disposed) stop(); else unlisten = stop; });
+      return windowControls.onResized(scheduleSync).then((stop) => { if (disposed) stop(); else unlisten = stop; });
     }).catch((error) => console.error("window chrome unavailable", error));
     return () => {
       disposed = true;
+      if (frame) cancelAnimationFrame(frame);
       unlisten?.();
       delete document.documentElement.dataset.chrome;
     };

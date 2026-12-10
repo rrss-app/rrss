@@ -97,6 +97,8 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
     ? (state.page?.articles.findIndex(row => rowKey(row) === keyboard.key) ?? -1) : -1;
   const clearFocus = useCallback(() => setKeyboard({ revision: -1, key: null, returned: 0 }), []);
   useEffect(() => { session.start(); return session.stop; }, [session]);
+  // 栏目页保活隐藏时改为标脏、切回再拉；主今日焦点按阶段 17 约定保留后台提示条更新。
+  useEffect(() => { if (column) session.setVisible(active); }, [session, active, column]);
   useEffect(() => {
     const el = scrollRoot.current;
     if (!el) return;

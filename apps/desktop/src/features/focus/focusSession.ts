@@ -61,6 +61,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   const representatives = new Map<number, ArticleView | null>();
   let feedsGeneration = 0;
   let active = false;
+  let visible = true;
+  // 隐藏期间只记下待补的同步方式；订阅树在收到时已经应用，补拉不再带旧树。
+  let pendingSync: "background" | "restore-banner" | "restore-adopt" | null = null;
   let browsingStarted = false;
   let visibleEnd = 0;
   let backgroundTicket = 0;
@@ -238,6 +241,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     dislikes.commitAll();
     const gen = ++generation;
     pendingPage = null;
+    pendingSync = null;
     if (resetBrowsing) { browsingStarted = false; readerVisited.clear(); }
     moreRequest = null;
     publish({ readerReturn: null, loading: true, loadingMore: false, moreError: "", revision: state.revision + 1 });
@@ -289,8 +293,20 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     return reload();
   }
 
+  const sameFeeds = (a: readonly FeedView[], b: readonly FeedView[]) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const x = a[i], y = b[i];
+      if (x.id !== y.id || x.title !== y.title || x.noisy !== y.noisy
+        || x.url !== y.url || x.icon_href !== y.icon_href || x.folder_id !== y.folder_id
+        || x.position !== y.position || x.empty !== y.empty) return false;
+    }
+    return true;
+  };
+
   function applyFeeds(tree: FeedTree) {
-    publish({ feeds: flattenFeeds(tree) });
+    const next = flattenFeeds(tree);
+    if (!sameFeeds(state.feeds, next)) publish({ feeds: next });
   }
 
   async function reloadFeeds() {
@@ -310,14 +326,22 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     return reload();
   }
 
+  const SYNC_RANK = { background: 1, "restore-banner": 2, "restore-adopt": 3 } as const;
+
   /**
    * 后台静默取第一页：`autoAdopt` 为真且未开始浏览时直接采用新内容；否则就地更新并用「有 N 篇新内容」提示。
+   * 主视图处于保活隐藏态时只标脏，不发起列表 IPC，切回前景后再补一次。
    */
   async function backgroundChanged(tree?: FeedTree, options?: { autoAdopt?: boolean }) {
     const autoAdopt = options?.autoAdopt ?? true;
     ++feedsGeneration;
     if (!active) return;
     if (tree) applyFeeds(tree);
+    if (!visible) {
+      const mode = autoAdopt ? "background" : "restore-banner";
+      if (!pendingSync || SYNC_RANK[mode] >= SYNC_RANK[pendingSync]) pendingSync = mode;
+      return;
+    }
     // 正在读的那一轮会带回最新数据；还没有列表时没有视口可保。
     if (state.loading) return;
     if (!state.page?.articles.length) return reload();
@@ -383,6 +407,10 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     ++feedsGeneration;
     if (!active) return;
     if (tree) applyFeeds(tree);
+    if (!visible) {
+      pendingSync = "restore-adopt";
+      return;
+    }
     browsingStarted = false;
     if (state.loading || !state.page?.articles.length) return reload();
     const gen = generation;
@@ -527,7 +555,15 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     getRanking: () => state.page?.ranking ?? FALLBACK_RANKING,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     start() { active = true; publish({ refreshing: false }); void reload(); void reloadFeeds(); if (isTauri() && !options?.scope) void refreshCurrent(true); },
-    stop() { dislikes.commitAll(); active = false; refreshController?.abort(); ++generation; ++feedsGeneration; moreRequest = null; },
+    stop() { dislikes.commitAll(); active = false; pendingSync = null; refreshController?.abort(); ++generation; ++feedsGeneration; moreRequest = null; },
+    setVisible(on: boolean) {
+      visible = on;
+      if (!on || !active || !pendingSync) return;
+      const mode = pendingSync;
+      pendingSync = null;
+      if (mode === "restore-adopt") void adoptLatest();
+      else void backgroundChanged(undefined, { autoAdopt: mode === "background" });
+    },
     /** 卡片上的点踩操作：原地虚化、可撤销，到时换成下一条候选。 */
     dislike(row: ArticleView, write: RatingWrite) {
       if (!active) return Promise.resolve(false);
