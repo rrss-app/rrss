@@ -48,11 +48,14 @@ test("sized images reserve their ratio before decoding, and the opened hit stays
   // 两张没尺寸的图各长出 240px；用户还没滚动，命中段仍停在原处。
   await expect.poll(top).toBe(before);
 
-  // 用户滚过之后，上方再变高也不把他拉回命中段。
+  // 用户滚过之后，上方再变高时稳住当前阅读位置，既不顶走也不把他拉回命中段。
   await hit.hover();
   await page.mouse.wheel(0, -300);
   await expect.poll(top).toBeGreaterThan(before + 200);
+  const scrollTop = () => hit.evaluate(el => Math.round(el.closest(".drawer-body")!.scrollTop));
   const scrolled = await top();
+  const scrollBefore = await scrollTop();
   await stage.locator('[data-block-id="1"]').evaluate(el => { (el as HTMLElement).style.paddingTop = "100px"; });
-  await expect.poll(top).toBe(scrolled + 100);
+  await expect.poll(scrollTop).toBe(scrollBefore + 100);
+  expect(await top()).toBe(scrolled);
 });

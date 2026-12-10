@@ -1,4 +1,4 @@
-import { Component, createRef, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "../i18n";
 import { openExternal, type ArticleView, type MediaRef, type ReaderView, type RelatedArticleView } from "../lib/api";
 import { openOriginal } from "../lib/signals";
@@ -37,8 +37,6 @@ export function ReaderOverlay({
   translateLabel,
   onRegenerate,
   blockNotes,
-  readingPosition,
-  anchor,
   searchTerm,
   searchHits,
   returnThreadTitle,
@@ -47,7 +45,6 @@ export function ReaderOverlay({
   related,
   onOpenRelated,
   onContinueAsking,
-  onReadingPosition,
   onBody,
   translateMode,
   mediaLoading,
@@ -71,7 +68,6 @@ export function ReaderOverlay({
   drawerOpen = false,
   drawerView = "list",
   drawerSource,
-  restorePosition = false,
   onSourceToggle,
   drawerPinned = false,
   canPinDrawer = false,
@@ -127,9 +123,6 @@ export function ReaderOverlay({
   translateLabel?: string;
   onRegenerate?: () => void;
   blockNotes?: ReadonlyMap<number, string>;
-  readingPosition?: ReaderPosition;
-  /** `persist`：文内搜索开启时持续高亮；否则短暂闪一下。 */
-  anchor?: ReaderAnchor;
   /** 从搜索打开：返回回到搜索，正文里标出查询词。 */
   searchTerm?: string;
   /** 正文命中段导航：第几处（零起）、共几处、N / Shift+N。 */
@@ -142,7 +135,7 @@ export function ReaderOverlay({
   related?: RelatedArticleView[];
   onOpenRelated?: (item: RelatedArticleView) => void;
   onContinueAsking?: () => void;
-  onReadingPosition?: (position: ReaderPosition) => void;
+  /** 正文滚动容器挂上 / 卸下；换篇或正文换版时换一个元素。阅读位置由装配方挂在这里。 */
   onBody?: (body: HTMLDivElement | null) => void;
   translateMode: "original" | "bilingual" | "translated";
   mediaLoading: boolean;
@@ -167,8 +160,6 @@ export function ReaderOverlay({
   /** 篇目抽屉显示哪一种：进入阅读器的列表，或当前这篇所属订阅源的时间线。 */
   drawerView?: "list" | "source";
   drawerSource?: ReaderDrawerSource;
-  /** 从来源岔路回到这篇：按记下的阅读位置恢复，不再跳到打开时的锚点。 */
-  restorePosition?: boolean;
   onSourceToggle?: () => void;
   drawerPinned?: boolean;
   canPinDrawer?: boolean;
@@ -209,10 +200,13 @@ export function ReaderOverlay({
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [selection, setSelection] = useState<{ pick: ReaderSelection; articleId: number } | null>(null);
   useSearchTermHighlight(body, searchHits ? searchTerm : undefined);
+  // 只在正文元素挂上 / 卸下时通知（换篇、正文换版），回调换了身份也不重挂阅读位置。
+  const onBodyRef = useRef(onBody);
+  onBodyRef.current = onBody;
   const bindBody = useCallback((node: HTMLDivElement | null) => {
     setBody(node);
-    onBody?.(node);
-  }, [onBody]);
+    onBodyRef.current?.(node);
+  }, []);
   const showContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || keepsNativeContextMenu(event.target)) return;
     const selection = window.getSelection();
@@ -359,7 +353,11 @@ export function ReaderOverlay({
             ))}
           </div>
         ) : null}
-        <ReadingPosition key={`${reader.id}/${reader.source_hash}`} sourceHash={reader.source_hash} initial={readingPosition} restorePosition={restorePosition} anchor={anchor} onPosition={onReadingPosition} onBody={bindBody} onContextMenu={showContextMenu}>
+        <div key={`${reader.id}/${reader.source_hash}`} className="drawer-body" tabIndex={-1} ref={bindBody} onContextMenu={showContextMenu}
+          onMouseDown={event => {
+            // 自定义右键菜单保留原焦点与选区；原生菜单目标继续交给浏览器。
+            if (event.button === 2 && !keepsNativeContextMenu(event.target)) event.preventDefault();
+          }}>
           {webTip}
           <div className={`reader-column${origin ? " web-column" : ""}`}>
             {origin}
@@ -441,7 +439,7 @@ export function ReaderOverlay({
               searchPosition={searchPosition} onReturnToSearch={onReturnToSearch} returnShortcut={searchHits ? "Backspace" : "Esc"}
               related={related} onOpenRelated={onOpenRelated} /> : null}
           </div>
-        </ReadingPosition>
+        </div>
         <BackToTop body={body} />
         {searchHits && !inert ? (
           <div className="reader-search-pill" role="status" aria-label={t("hits.label")}>
@@ -449,7 +447,7 @@ export function ReaderOverlay({
             <button type="button" className="reader-search-count" title={t("hits.locate")}
               aria-label={`${t("hits.locate")} · ${t("hits.position", { n: searchHits.index + 1, total: searchHits.total })}`}
               onClick={event => {
-                const block = body?.querySelector<HTMLElement>(`${BLOCKS}.${SEARCH_HIT}`);
+                const block = body?.querySelector<HTMLElement>(`${READER_BLOCKS}.${SEARCH_HIT}`);
                 const pill = event.currentTarget.parentElement;
                 if (body && block && searchTerm && pill) revealSearchHit(body, block, searchTerm, pill.getBoundingClientRect());
               }}>
@@ -680,163 +678,7 @@ function BackToTop({ body }: { body: HTMLDivElement | null }) {
     title={t("top.title")} onClick={() => scrollReaderToTop(body)}><Icon name="arrowUp" />{t("menu.top")}</button>;
 }
 
-export type ReaderPosition = { block: string | null; offset: number; height?: number };
-type Snapshot = { block: string; top: number; bodyTop: number; height: number } | null;
-export type ReaderAnchor = { blockId: number; persist?: boolean };
-type PositionProps = { sourceHash: string; children: ReactNode; initial?: ReaderPosition; restorePosition?: boolean; anchor?: ReaderAnchor; onPosition?: (position: ReaderPosition) => void; onBody?: (body: HTMLDivElement | null) => void; onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void };
-const BLOCKS = "[data-reader-document] > [data-block-id]";
-const SEARCH_HIT = "reader-search-hit";
-/** 块按文序排列，底边单调；二分只读 O(log n) 次布局，长文滚动和每次补丁都不逐块测量。 */
-function firstVisible(body: HTMLElement): HTMLElement | undefined {
-  const nodes = body.querySelectorAll<HTMLElement>(BLOCKS);
-  const top = body.getBoundingClientRect().top + 4;
-  let low = 0, high = nodes.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (nodes[mid].getBoundingClientRect().bottom > top) high = mid; else low = mid + 1;
-  }
-  return nodes[low];
-}
-/** 在 DOM 提交前记录可见块，提交后恢复；直接复用旧 scrollTop 会在插入译文时跳段。 */
-class ReadingPosition extends Component<PositionProps, Record<string, never>, Snapshot> {
-  private body = createRef<HTMLDivElement>();
-  private frame: number | undefined;
-  private highlightTimer: number | undefined;
-  private highlighted: HTMLElement | null = null;
-  /** 打开时要停的位置。用户动手滚动前，正文变高（配图、封面晚到）都重新对准它。 */
-  private target: ReaderPosition | null = null;
-  /** 最近一次对准后的 scrollTop；滚动停在别处说明是用户（或「回到顶部」）在滚，不再追。 */
-  private expected = 0;
-  private resize: ResizeObserver | null = null;
-  private release = () => { this.target = null; };
-  private hold = (position: ReaderPosition | null) => {
-    this.target = position;
-    const content = this.body.current?.firstElementChild;
-    if (!position || !content || typeof ResizeObserver === "undefined") return;
-    this.resize ??= new ResizeObserver(() => { if (this.target) this.locate(this.target); });
-    this.resize.observe(content);
-  };
-  private remember = () => {
-    this.frame = undefined;
-    const body = this.body.current;
-    if (!body) return;
-    const block = firstVisible(body);
-    if (body.scrollTop < 8 || !block) {
-      this.props.onPosition?.({ block: null, offset: 0 });
-      return;
-    }
-    const rect = block.getBoundingClientRect();
-    this.props.onPosition?.({ block: block.dataset.blockId!, offset: rect.top - body.getBoundingClientRect().top, height: rect.height });
-  };
-  private scrolled = () => {
-    const body = this.body.current;
-    if (this.target && body && Math.abs(body.scrollTop - this.expected) > 2) this.release();
-    if (this.frame === undefined) this.frame = requestAnimationFrame(this.remember);
-  };
-  private locate = (position?: ReaderPosition) => {
-    const body = this.body.current;
-    const block = position?.block && body?.querySelector<HTMLElement>(`${BLOCKS}[data-block-id="${position.block}"]`);
-    if (!body || !block) return null;
-    const rect = block.getBoundingClientRect();
-    // 重开默认原文可能比原来的双语块短，块变矮时至少留一行在当前段，不能滑进下一段。
-    const shrunk = position!.height === undefined || rect.height < position!.height - 0.5;
-    const offset = shrunk ? Math.max(position!.offset, -Math.max(0, rect.height - 32)) : position!.offset;
-    const delta = rect.top - body.getBoundingClientRect().top - offset;
-    if (Math.abs(delta) > 0.5) body.scrollTop += delta;
-    this.expected = body.scrollTop;
-    return block;
-  };
-  private jump = () => {
-    const anchor = this.props.anchor;
-    const id = anchor?.blockId;
-    // 块序号从 0 起：第 0 块（正文第一段）同样可以作锚点。
-    if (id === undefined || !Number.isSafeInteger(id) || id < 0) return false;
-    const target = { block: String(id), offset: Math.min(120, (this.body.current?.clientHeight ?? 0) * 0.2) };
-    const block = this.locate(target);
-    if (!block) return false;
-    this.hold(target);
-    this.clearHighlight();
-    this.highlighted = block;
-    if (anchor!.persist) block.classList.add(SEARCH_HIT);
-    else {
-      block.classList.add("reader-block-highlight");
-      this.highlightTimer = window.setTimeout(() => this.clearHighlight(), 1200);
-    }
-    return true;
-  };
-  /** 文内搜索开启时，正文重绘（换译文视图、补图）后补回命中高亮。 */
-  private keepHit = () => {
-    const anchor = this.props.anchor;
-    if (!anchor?.persist || (this.highlighted?.isConnected && this.highlighted.classList.contains(SEARCH_HIT))) return;
-    const block = this.body.current?.querySelector<HTMLElement>(`${BLOCKS}[data-block-id="${anchor.blockId}"]`);
-    if (!block) return;
-    this.clearHighlight();
-    this.highlighted = block;
-    block.classList.add(SEARCH_HIT);
-  };
-  private clearHighlight = () => {
-    window.clearTimeout(this.highlightTimer);
-    this.highlighted?.classList.remove("reader-block-highlight", SEARCH_HIT);
-    this.highlighted = null;
-  };
-  componentDidMount() {
-    if (this.props.restorePosition && this.props.initial) {
-      if (this.locate(this.props.initial)) this.hold(this.props.initial);
-      this.keepHit();
-    } else if (!this.jump() && this.locate(this.props.initial)) this.hold(this.props.initial!);
-    this.props.onBody?.(this.body.current);
-  }
-  componentWillUnmount() {
-    this.resize?.disconnect();
-    this.clearHighlight();
-    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
-    this.remember();
-    this.props.onBody?.(null);
-  }
-  getSnapshotBeforeUpdate(previous: Readonly<PositionProps>): Snapshot {
-    const body = this.body.current;
-    if (!body || previous.sourceHash !== this.props.sourceHash || body.scrollTop < 8) return null;
-    const block = firstVisible(body);
-    if (!block) return null;
-    const rect = block.getBoundingClientRect();
-    return { block: block.dataset.blockId!, top: rect.top, bodyTop: body.getBoundingClientRect().top, height: rect.height };
-  }
-  componentDidUpdate(previous: Readonly<PositionProps>, _state: Record<string, never>, snapshot: Snapshot) {
-    const body = this.body.current;
-    if (!body) return;
-    if (previous.sourceHash !== this.props.sourceHash) { this.release(); body.scrollTop = 0; return; }
-    if (previous.anchor !== this.props.anchor) {
-      if (!this.props.anchor) this.clearHighlight();
-      if (this.jump()) return;
-    }
-    this.keepHit();
-    // 没有可锚定的正文块（空正文、摘要区、渲染出错）时不动滚动位置。
-    if (!snapshot) return;
-    const block = body.querySelector<HTMLElement>(`${BLOCKS}[data-block-id="${snapshot.block}"]`);
-    if (block) {
-      const rect = block.getBoundingClientRect();
-      const bodyTop = body.getBoundingClientRect().top;
-      const keepTop = snapshot.top + rect.height > bodyTop + 4 ? snapshot.top : bodyTop + (snapshot.top - snapshot.bodyTop);
-      // 只有当前块自身变矮（如双语切回原文）才保底留一行，避免无关重绘把只露段尾的位置往下推。
-      const top = rect.height < snapshot.height - 0.5 ? Math.max(keepTop, bodyTop - Math.max(0, rect.height - 32)) : keepTop;
-      const delta = rect.top - top;
-      if (Math.abs(delta) > 0.5) body.scrollTop += delta;
-    }
-    // 重绘（插入译文、配图到达）已按可见块对准；用户还没滚动时，之后的变高改为守住这个块。
-    if (this.target) {
-      const held = firstVisible(body);
-      if (held) {
-        const heldRect = held.getBoundingClientRect();
-        this.target = { block: held.dataset.blockId!, offset: heldRect.top - body.getBoundingClientRect().top, height: heldRect.height };
-      } else this.target = null;
-      this.expected = body.scrollTop;
-    }
-  }
-  render() { return <div className="drawer-body" tabIndex={-1} ref={this.body} onScroll={this.scrolled} onContextMenu={this.props.onContextMenu}
-    onWheel={this.release} onTouchStart={this.release} onKeyDown={this.release}
-    onMouseDown={event => {
-      this.release();
-      // 自定义右键菜单保留原焦点与选区；原生菜单目标继续交给浏览器。
-      if (event.button === 2 && !keepsNativeContextMenu(event.target)) event.preventDefault();
-    }}>{this.props.children}</div>; }
-}
+/** 正文块：只取顶层块，双语的一对仍算一个块。 */
+export const READER_BLOCKS = "[data-reader-document] > [data-block-id]";
+/** 文内搜索当前命中块的类名；由阅读位置挂上与补回，命中条按它找回当前命中。 */
+export const SEARCH_HIT = "reader-search-hit";

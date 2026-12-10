@@ -18,7 +18,7 @@ import { settingsSchemaOptions } from "../../settings/settingsQuery";
 import { readerHasSelection, useReaderTranslation } from "./useReaderTranslation";
 import { TranslationStatus, translationAction } from "./TranslationStatus";
 import { translationNotes, unitFailed } from "./translationState";
-import { ReaderOverlay, readerDrawerKey, scrollReaderToTop, type ReaderPosition } from "../../components/ReaderOverlay";
+import { ReaderOverlay, readerDrawerKey, scrollReaderToTop } from "../../components/ReaderOverlay";
 import { api, onEmbedCover, onMediaReady, type ArticleView, type CitationView, type MediaRef, type ReaderView, type RelatedArticleView, type SearchHitBlocksView, type SearchHitView } from "../../lib/api";
 import { classifyEmbed } from "../../components/embedUrl";
 import { parseDocument } from "../../lib/blockIr";
@@ -47,6 +47,7 @@ import { i18n, useTranslation } from "../../i18n";
 import { inferReadingVia, useReadingSession } from "./useReadingSession";
 import { markSourceRead, sourceArticles, useSourceTimeline } from "./sourceTimeline";
 import { AutoTranslateStrip } from "./AutoTranslateStrip";
+import { useReadingPosition } from "./readingPosition";
 import { feedKeys } from "../../lib/feedQuery";
 
 function mergeReaderMedia(view: ReaderView, incoming: MediaRef): ReaderView {
@@ -164,7 +165,6 @@ function needsEmbedCovers(view: ReaderView): boolean {
   });
 }
 
-export const READING_POSITION_LIMIT = 200;
 /** 阅读区宽度达到该值才真正钉住篇目抽屉；窄于此时钉住偏好仍保留，但按浮层显示。 */
 export const READER_DRAWER_PIN_MIN_WIDTH = 1100;
 
@@ -276,7 +276,6 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     pendingMode.current = null;
     setTranslateMode("original");
   }, [baseReader?.source_hash]);
-  const positions = useRef(new Map<string, ReaderPosition>());
   const settings = useQuery({ ...settingsSchemaOptions(), enabled: open });
   const queryClient = useQueryClient();
   // 相关阅读：岔路里的文章与网页不再列，免得越走越远；没有向量或找不到够近的时返回空，整块不出现。
@@ -386,14 +385,6 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     }
     // 每次打开只接管一次（按文章与正文版本记下），其余渲染直接返回。
   }, [autoKey, autoAllowed, baseReader, tr.data, tr.busy, translation, translation.published]);
-  const readingOnBody = readingSession.onBody;
-  const translationOnBody = translation.onBody;
-  const readerBody = useRef<HTMLDivElement | null>(null);
-  const onReaderBody = useCallback((body: HTMLDivElement | null) => {
-    readerBody.current = body;
-    translationOnBody(body);
-    readingOnBody(body);
-  }, [translationOnBody, readingOnBody]);
   const invalidated = tr.data?.snapshot.phase === "invalidated";
   const reader = useMemo(() => baseReader && (tr.data ? {
     ...baseReader,
@@ -402,6 +393,30 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     translation_ready: !invalidated && tr.data.ready,
     translation_note: "",
   } : baseReader), [baseReader, tr.data, invalidated]);
+  // 命中段只在正文版本未变时生效；版本变了按阅读位置规则打开，不跳。
+  const searchHits = session?.search?.hits && reader && session.search.hits.sourceHash === reader.source_hash && session.search.hits.blockIds.length > 0
+    ? session.search.hits.blockIds : null;
+  const searchIndex = session?.search?.index ?? 0;
+  const searchBlockId = searchHits ? searchHits[Math.min(searchIndex, searchHits.length - 1)] : undefined;
+  // 同一块换了会话（重新打开）也要重新定位，所以带上票据。
+  const searchTicket = session?.ticket;
+  const searchAnchor = useMemo(() => searchBlockId === undefined || !searchTicket ? undefined : { blockId: searchBlockId, persist: true as const },
+    [searchBlockId, searchTicket]);
+
+  // 阅读位置：正文挂上时按保存的位置、命中或引用锚点恢复；`Home` / `Space` / 定位未译处滚动后放开守位。
+  const position = useReadingPosition(reader ? `${reader.id}/${reader.source_hash}` : null, searchAnchor ?? session?.anchor, !!session?.sourceReturn);
+  const positionOnBody = position.onBody;
+  const releasePosition = position.release;
+  const readingOnBody = readingSession.onBody;
+  const translationOnBody = translation.onBody;
+  const readerBody = useRef<HTMLDivElement | null>(null);
+  const onReaderBody = useCallback((body: HTMLDivElement | null) => {
+    readerBody.current = body;
+    // 先定好阅读位置，翻译视口与阅读统计从定好的位置开始观察。
+    positionOnBody(body);
+    translationOnBody(body);
+    readingOnBody(body);
+  }, [positionOnBody, translationOnBody, readingOnBody]);
   useEffect(() => {
     // 渐进译文是会话覆盖层；把实际可阅读的数据也记入缓存，重开仍须重新握手。
     if (reader && session && requests.owns(session.ticket) && !preview) cache.write(reader, session.ticket);
@@ -1135,7 +1150,10 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     const block = tr.data?.snapshot.unit_map.find((_, i) => unitFailed(tr.data!.snapshot.units[i]));
     if (block === undefined) return;
     changeMode("bilingual");
-    requestAnimationFrame(() => document.querySelector(block === null ? ".drawer.reader .reader-title" : `.drawer.reader [data-reader-document] [data-block-id="${block}"]`)?.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => {
+      document.querySelector(block === null ? ".drawer.reader .reader-title" : `.drawer.reader [data-reader-document] [data-block-id="${block}"]`)?.scrollIntoView({ block: "center" });
+      releasePosition();
+    });
   };
 
   const toggleStar = async () => {
@@ -1261,7 +1279,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       if (key === "n" && cur.search?.hits) return run(() => act.stepSearchHit(e.shiftKey ? -1 : 1));
       if (key === "j") return run(() => void act.openNeighbor(1));
       if (key === "k") return run(() => void act.openNeighbor(-1));
-      if (key === "home") return run(() => scrollReaderToTop(document.querySelector(".drawer.reader .drawer-body")));
+      if (key === "home") return run(() => { scrollReaderToTop(document.querySelector(".drawer.reader .drawer-body")); releasePosition(); });
       if (key === " " && (e.target === document.body || (e.target instanceof Element && e.target.matches(".drawer.reader .drawer-body")))) {
         return run(() => {
           const body = document.querySelector(".drawer.reader .drawer-body");
@@ -1269,12 +1287,14 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
           const atBottom = body.scrollHeight - body.clientHeight <= 4 || body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
           if (!atBottom) {
             body.scrollBy({ top: body.clientHeight * 0.85, behavior: "smooth" });
+            releasePosition();
             return;
           }
           const card = document.querySelector<HTMLElement>(".drawer.reader .reader-next");
           if (!card) return;
           card.focus({ preventScroll: true });
           card.scrollIntoView({ block: "nearest", behavior: "instant" });
+          releasePosition();
           if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
             delete card.dataset.pulse;
             void card.offsetWidth;
@@ -1291,17 +1311,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [shortcuts, hasReader, selectDrawerRow]);
-
-  // 命中段只在正文版本未变时生效；版本变了按阅读位置规则打开，不跳。
-  const searchHits = session?.search?.hits && reader && session.search.hits.sourceHash === reader.source_hash && session.search.hits.blockIds.length > 0
-    ? session.search.hits.blockIds : null;
-  const searchIndex = session?.search?.index ?? 0;
-  const searchBlockId = searchHits ? searchHits[Math.min(searchIndex, searchHits.length - 1)] : undefined;
-  // 同一块换了会话（重新打开）也要重新定位，所以带上票据。
-  const searchTicket = session?.ticket;
-  const searchAnchor = useMemo(() => searchBlockId === undefined || !searchTicket ? undefined : { blockId: searchBlockId, persist: true as const },
-    [searchBlockId, searchTicket]);
+  }, [shortcuts, hasReader, selectDrawerRow, releasePosition]);
 
   if (!open) return null;
   if (opening?.late && !session) return <ReaderOpening onClose={closeReader} />;
@@ -1344,7 +1354,6 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
         pending: source.isPending, error: source.isError && !source.data, loadError: source.isFetchNextPageError,
         onRetry: () => void source.refetch(),
       } : undefined}
-      restorePosition={!!session.sourceReturn}
       onOpenUrl={props.onOpenUrl}
       webNav={session.web ? <WebReadingNav page={session.web} returnTitle={returns.current.at(-1)?.view.title} onBack={closeReader} /> : undefined}
       webActions={session.web ? <WebReadingActions page={session.web} onCollect={() => void collect()} collecting={!!ops.collect} /> : undefined}
@@ -1360,7 +1369,6 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       related={related.data && related.data.length ? related.data : undefined}
       onOpenRelated={openRelated}
       onContinueAsking={session.fromThread ? props.onContinueAsking : undefined}
-      anchor={searchAnchor ?? session.anchor}
       searchTerm={session.search?.query}
       searchHits={searchHits ? { index: Math.min(searchIndex, searchHits.length - 1), total: searchHits.length, onStep: stepSearchHit, onDismiss: dismissSearchHits } : undefined}
       article={navRows.find(row => row.id === reader.id) ?? (sourceDetour ? sourceRows[sourcePos] : undefined)}
@@ -1371,11 +1379,6 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       positionLabel={sourceDetour ? sourcePos >= 0 ? t("head.sourcePosition", { position: `${sourcePos + 1} / ${sourceRows.length}${sourceMore ? "+" : ""}` }) : undefined
         : session.returnToList && pos >= 0 ? `${pos + 1} / ${ids.length}${currentNav().hasMore ? "+" : ""}` : undefined}
       onBody={onReaderBody}
-      readingPosition={positions.current.get(`${reader.id}/${reader.source_hash}`)}
-      onReadingPosition={position => {
-        positions.current.set(`${reader.id}/${reader.source_hash}`, position);
-        if (positions.current.size > READING_POSITION_LIMIT) positions.current.delete(positions.current.keys().next().value!);
-      }}
       style={style}
       dismissible={dismissible}
       inert={inert}

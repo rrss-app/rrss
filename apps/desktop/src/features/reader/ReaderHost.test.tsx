@@ -13,6 +13,7 @@ import { i18n } from "../../i18n";
 import { deferred } from "../../test/deferred";
 import type { WebVerifyStateEvent } from "../../bindings";
 import { READER_CACHE_SIZE } from "./readerCache";
+import { blockAt, layoutReader, offsetOf, programmaticScroll, readerFrames, restoreProgrammaticScroll, readerLayout, scrollFor, userScroll, VIEW } from "../../test/fixtures/readerLayout";
 
 const box = vi.hoisted(() => ({
   stub: null as ApiStub | null,
@@ -44,6 +45,7 @@ describe("ReaderHost standalone", () => {
   afterEach(() => {
     harness.cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     delete win.__TAURI_INTERNALS__;
     box.stub?.assertNoUnexpectedCalls();
   });
@@ -677,6 +679,8 @@ describe("ReaderHost standalone", () => {
   });
 
   it("starts translation once when automatic translation applies, and waits for a click when it does not", async () => {
+    // 翻译会话的首次发布按帧合并；推进时钟让它确定发生，不靠真实时间碰巧过了一帧。
+    const clock = harness.useClock();
     const auto = { lang: "en", title: null, words: 120, max_words: 6000, view: "translated" };
     const start = readerView(ARTICLE_A, { auto_translate: { ...auto, body: "start" } });
     const long = readerView(ARTICLE_B, { auto_translate: { ...auto, body: "too_long", words: 9800 } });
@@ -686,11 +690,13 @@ describe("ReaderHost standalone", () => {
     box.stub!.handle("translate", translate);
     const { ref, host } = setup();
     await open(ref, ARTICLE_A);
+    await clock.advance(100);
     await harness.flush();
     expect(translate).toHaveBeenCalledTimes(1);
     expect(translate).toHaveBeenCalledWith(ARTICLE_A, "default", null);
 
     await open(ref, ARTICLE_B);
+    await clock.advance(100);
     await harness.flush();
     expect(translate).toHaveBeenCalledTimes(1);
     const action = host.querySelector<HTMLButtonElement>(".reader-lang-strip button");
@@ -789,5 +795,74 @@ describe("ReaderHost standalone", () => {
     expect(host.querySelector(".reader-view-rail")).toBeNull();
     expect(box.stub!.callCount("translate")).toBe(0);
     window.getSelection()!.removeAllRanges();
+  });
+
+  describe("programmatic scrolls and the opening hold", () => {
+    /** 打开时按锚点守位；`grow` 改屏外一块的高度，守位没放开就会把视图拉回锚点。 */
+    async function held(anchor = 8) {
+      readerLayout();
+      const frames = readerFrames();
+      const scroll = programmaticScroll();
+      const view = layoutReader(ARTICLE_A);
+      box.stub!.handle("openArticle", () => view);
+      const mounted = setup();
+      await act(async () => { await mounted.ref.current!.openArticle(ARTICLE_A, { anchor: { blockId: anchor } }); });
+      await harness.flush();
+      frames.frame();
+      const reader = body(mounted.host);
+      expect(offsetOf(mounted.host, anchor)).toBe(120);
+      const grow = (id: number) => { act(() => { blockAt(mounted.host, id).style.minHeight = "900px"; }); frames.frame(); };
+      return { ...mounted, view, frames, scroll, reader, grow };
+    }
+    afterEach(restoreProgrammaticScroll);
+
+    it("Home releases the hold and stays at the top", async () => {
+      const { reader, frames, scroll, grow } = await held();
+      key("Home");
+      expect(scroll.scrollTo).toHaveBeenCalledOnce();
+      frames.frame();
+      grow(15);
+      expect(reader.scrollTop).toBe(0);
+    });
+
+    it("Space releases the hold and keeps the page it scrolled to", async () => {
+      const { host, reader, frames, scroll, grow } = await held();
+      const start = reader.scrollTop;
+      act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); });
+      expect(scroll.scrollBy).toHaveBeenCalledOnce();
+      frames.frame();
+      const paged = reader.scrollTop;
+      expect(paged).toBe(start + VIEW * 0.85);
+      grow(15);
+      expect(reader.scrollTop).toBe(paged);
+      expect(offsetOf(host, 8)).not.toBe(120);
+    });
+
+    // 未滚动（仍在打开守位）时定位：滚动发生在 rAF 里，同一帧的尺寸变化不能把它拉回守位。
+    it.each([true, false])("locating an untranslated block centers it and keeps it there (scrolled first: %s)", async scrolledFirst => {
+      const failed = 10;
+      const { host, view, reader, frames, grow } = await held(3);
+      const unit_map = [null, ...Array.from({ length: 16 }, (_, i) => i)];
+      box.stub!.handle("translateSnapshot", () => translationReply(view, translationSnapshot(view, {
+        phase: "partial", save: "saved", title: "T", unit_map,
+        units: unit_map.map(block => block === failed ? { failed: "network" as const } : "done" as const),
+        blocks: unit_map.flatMap(index => index === null || index === failed ? [] : [{ index, ir: { t: "p" as const, inlines: [{ t: "t" as const, text: `T${index}` }] } }]),
+      })));
+      act(() => window.dispatchEvent(new Event("focus")));
+      await harness.flush();
+      frames.frame();
+      if (scrolledFirst) {
+        userScroll(reader, scrollFor(host, reader, 2, -40));
+        frames.frame();
+      }
+      const locate = host.querySelector<HTMLButtonElement>(".reader-translation-actions .tool-btn:not(.primary)")!;
+      act(() => locate.click());
+      frames.frame();
+      frames.frame();
+      const center = (VIEW - blockAt(host, failed).getBoundingClientRect().height) / 2;
+      expect(offsetOf(host, failed)).toBe(center);
+      grow(15);
+      expect(offsetOf(host, failed)).toBe(center);
+    });
   });
 });
