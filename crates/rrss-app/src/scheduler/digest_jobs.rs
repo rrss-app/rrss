@@ -29,7 +29,7 @@ impl From<&anyhow::Error> for Failure {
         }
     }
 }
-type Outcome = Option<std::result::Result<(), Failure>>;
+type Outcome = Option<std::result::Result<bool, Failure>>;
 #[derive(Default)]
 pub(crate) struct Digests(Mutex<HashMap<(&'static str, i64, u64), Entry>>);
 struct Entry {
@@ -65,12 +65,12 @@ impl Drop for Owner {
     }
 }
 
-pub(crate) async fn run(
+pub(crate) async fn run_checked(
     path: &Path,
     client: &reqwest::Client,
     period: &'static str,
     force: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let db = path.to_owned();
     let client = client.clone();
     run_task(path, period, force, move |start, force| {
@@ -86,10 +86,10 @@ async fn run_task<F, Fut>(
     period: &'static str,
     force: bool,
     mut generate: F,
-) -> Result<()>
+) -> Result<bool>
 where
     F: FnMut(i64, bool) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+    Fut: std::future::Future<Output = Result<bool>> + Send + 'static,
 {
     anyhow::ensure!(
         matches!(period, "daily" | "weekly"),
@@ -215,8 +215,8 @@ mod tests {
     fn request(
         path: &Path,
         force: bool,
-        started: mpsc::UnboundedSender<(bool, oneshot::Sender<Result<()>>)>,
-    ) -> tokio::task::JoinHandle<Result<()>> {
+        started: mpsc::UnboundedSender<(bool, oneshot::Sender<Result<bool>>)>,
+    ) -> tokio::task::JoinHandle<Result<bool>> {
         let path = path.to_owned();
         tokio::spawn(async move {
             run_task(&path, "daily", force, move |_, force| {
@@ -262,11 +262,11 @@ mod tests {
             "next generation cannot run concurrently"
         );
         first.abort();
-        release.send(Ok(())).unwrap();
+        release.send(Ok(true)).unwrap();
         let (force, release) = starts.recv().await.unwrap();
         assert!(force);
         assert!(!second.is_finished() && !third.is_finished());
-        release.send(Ok(())).unwrap();
+        release.send(Ok(true)).unwrap();
         second.await.unwrap().unwrap();
         third.await.unwrap().unwrap();
         assert!(capacity.digests.0.lock().unwrap().is_empty());
@@ -287,7 +287,7 @@ mod tests {
         assert!(old.await.unwrap().is_err());
         assert!(old_release.is_closed());
         assert_eq!(capacity.digests.0.lock().unwrap().len(), 1);
-        new_release.send(Ok(())).unwrap();
+        new_release.send(Ok(true)).unwrap();
         new.await.unwrap().unwrap();
         assert!(capacity.digests.0.lock().unwrap().is_empty());
     }
@@ -310,7 +310,7 @@ mod tests {
                     let new = BackgroundWork::for_run(&path, &path);
                     assert!(!Arc::ptr_eq(&old, &new));
                     assert!(Arc::ptr_eq(&BackgroundWork::for_database(&path), &old));
-                    Ok(())
+                    Ok(false)
                 }
             }
         })

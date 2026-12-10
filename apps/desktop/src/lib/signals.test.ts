@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApiStub, type ApiStub } from "../test/api";
+import { createEventStub, type EventStub } from "../test/events";
 
-const box = vi.hoisted(() => ({ stub: null as ApiStub | null }));
+const box = vi.hoisted(() => ({ stub: null as ApiStub | null, events: null as EventStub | null }));
 
 vi.mock("./api", async () => {
   const actual = await vi.importActual<typeof import("./api")>("./api");
   const api = await import("../test/api");
-  return { ...actual, api: api.createApiProxy(() => box.stub) };
+  const events = await import("../test/events");
+  return { ...actual, api: api.createApiProxy(() => box.stub), ...events.eventListenerExports(() => box.events) };
 });
 
 import type { ReadSessionRecord } from "./signals";
 let signals: typeof import("./signals");
+let presence: typeof import("./presence");
+let beforeExit: typeof import("./beforeExit");
 
 const session = (articleId: number): ReadSessionRecord => ({
   article_id: articleId, opened_at: 300, active_ms: 2, idle_ms: 0, read_chars: 3, skimmed_chars: 0, total_chars: 3,
@@ -22,10 +26,15 @@ describe("signals", () => {
   beforeEach(async () => {
     vi.resetModules();
     signals = await import("./signals");
+    presence = await import("./presence");
+    beforeExit = await import("./beforeExit");
+    presence.resetPresenceForTest();
     stub = createApiStub();
     box.stub = stub;
+    box.events = createEventStub();
   });
   afterEach(() => {
+    presence?.resetPresenceForTest();
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -178,5 +187,95 @@ describe("signals", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     stop();
     warn.mockRestore();
+  });
+
+  it("drains items queued during an in-flight flush before resolving concurrent callers", async () => {
+    const firstWrite = stub.deferNext("recordArticleEvents");
+    const writtenEvents: number[] = [];
+    const writtenSessions: number[] = [];
+    stub.handle("recordArticleEvents", (rows) => {
+      writtenEvents.push(...rows.map((r) => r.article_id));
+      return rows.length;
+    });
+    stub.handle("recordReadSessions", (rows) => {
+      writtenSessions.push(...rows.map((r) => r.article_id));
+      return rows.length;
+    });
+
+    signals.trackEvent(1, "open", 100);
+    const flushA = signals.flushSignals();
+
+    // Queue a read session while batch 1 is still awaiting IPC, then trigger a concurrent flush.
+    signals.trackReadSession(session(9));
+    const flushB = signals.flushSignals();
+
+    let bResolved = false;
+    void flushB.then(() => { bResolved = true; });
+    await Promise.resolve();
+    expect(bResolved).toBe(false);
+
+    firstWrite.resolve(1);
+    await Promise.all([flushA, flushB]);
+    expect(bResolved).toBe(true);
+    expect(writtenSessions).toEqual([9]);
+  });
+
+  it("flushes immediately when host presence leaves shown", async () => {
+    const written: number[] = [];
+    stub.handle("recordArticleEvents", (rows) => {
+      written.push(...rows.map((r) => r.article_id));
+      return rows.length;
+    });
+    const stop = signals.startSignals();
+    signals.trackEvent(42, "open", 100);
+    expect(written).toEqual([]);
+    presence.setWindowPresenceForTest("tray");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(written).toEqual([42]);
+    stop();
+  });
+
+  it("runs before-exit callbacks before draining signals and always acknowledges window_exit_ready", async () => {
+    const order: string[] = [];
+    const inFlight = stub.deferNext("recordArticleEvents");
+    stub.handle("recordReadSessions", (rows) => {
+      order.push(`sessions:${rows.map((r) => r.article_id).join(",")}`);
+      return rows.length;
+    });
+    stub.handle("windowExitReady", () => {
+      order.push("exit_ready");
+    });
+
+    // Start an in-flight batch first to prove before-exit waits for the drain loop too.
+    signals.trackEvent(1, "open", 100);
+    const activeFlush = signals.flushSignals();
+
+    const unregisterGood = beforeExit.registerBeforeExit(() => {
+      order.push("reader_finish");
+      signals.trackReadSession(session(77));
+    });
+    const unregisterBad = beforeExit.registerBeforeExit(() => {
+      order.push("throwing_cb");
+      throw new Error("cleanup boom");
+    });
+    const stopExit = beforeExit.startBeforeExit();
+    await Promise.resolve();
+
+    box.events!.emit("app:before-exit", null);
+    await Promise.resolve();
+    // Callback already queued session 77, but exit_ready must wait for drain to finish.
+    expect(order).toEqual(["reader_finish", "throwing_cb"]);
+
+    inFlight.resolve(1);
+    await activeFlush;
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(order).toEqual(["reader_finish", "throwing_cb", "sessions:77", "exit_ready"]);
+
+    unregisterGood();
+    unregisterBad();
+    stopExit();
   });
 });

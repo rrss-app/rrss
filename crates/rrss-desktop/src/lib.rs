@@ -73,9 +73,37 @@ pub fn run() -> anyhow::Result<()> {
                 tray::close_requested(window.app_handle());
             }
             tauri::WindowEvent::Destroyed => window.app_handle().exit(0),
-            // 主页面自己跟随窗口尺寸，跳过最小化时的 0×0（见 setup 里关掉的自动缩放）。
-            tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                fit_main_webview(window, *size);
+            // 主页面自己跟随窗口尺寸，跳过最小化时的 0×0（见 setup 里关掉的自动缩放）；
+            // 同时统一派发去重后的 window:presence（Windows 报 0×0，Linux X11 查 is_minimized）。
+            tauri::WindowEvent::Resized(size) => {
+                let tray = window.app_handle().state::<tray::Tray>();
+                if size.width == 0 || size.height == 0 {
+                    if !tray.is_hidden() {
+                        tray::set_presence(
+                            window.app_handle(),
+                            rrss_app::views::WindowPresence::Minimized,
+                        );
+                    }
+                } else {
+                    fit_main_webview(window, *size);
+                    if !tray.is_hidden() {
+                        let minimized = window.is_minimized().unwrap_or(false);
+                        tray::set_presence(
+                            window.app_handle(),
+                            if minimized {
+                                rrss_app::views::WindowPresence::Minimized
+                            } else {
+                                rrss_app::views::WindowPresence::Shown
+                            },
+                        );
+                    }
+                }
+            }
+            tauri::WindowEvent::Focused(true) => {
+                let tray = window.app_handle().state::<tray::Tray>();
+                if !tray.is_hidden() && !window.is_minimized().unwrap_or(false) {
+                    tray::set_presence(window.app_handle(), rrss_app::views::WindowPresence::Shown);
+                }
             }
             _ => {}
         }
@@ -192,6 +220,17 @@ pub fn run() -> anyhow::Result<()> {
             app.manage(scheduler.subscribe(move |event| {
                 use rrss_app::scheduler::SchedulerEvent;
                 use tauri::Emitter;
+                let tray = handle.state::<tray::Tray>();
+                if tray.is_hidden() {
+                    match event {
+                        SchedulerEvent::Feed(_) => tray.note_hidden_feed_event(),
+                        SchedulerEvent::Status(_) => tray.note_hidden_status_event(),
+                        SchedulerEvent::VectorStale(view) => {
+                            tray.note_hidden_vector_stale(view.clone());
+                        }
+                    }
+                    return;
+                }
                 let result = match event {
                     SchedulerEvent::Feed(feed) => handle.emit("feed:updated", feed),
                     SchedulerEvent::Status(snapshot) => handle.emit("scheduler:updated", snapshot),

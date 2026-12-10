@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import type { SignalSurface } from "../bindings";
 import { currentExposureSession, trackExposure } from "./signals";
 import { createExposureGate } from "./exposureGate";
+import { pageShown, subscribePresence } from "./presence";
 
 export type ExposureObserver = (element: HTMLElement | null, articleId: number, position: number, spotCheck?: boolean, explore?: boolean) => void;
 
@@ -27,7 +28,7 @@ export function useExposureTracker({ surface, root, active }: {
     const targets = new WeakMap<Element, number>();
     let sessionId: string | null = null;
     let sessionDay = Math.floor(Date.now() / 86_400_000);
-    const interactive = () => activeRef.current && document.visibilityState === "visible";
+    const interactive = () => activeRef.current && pageShown();
     const update = (entries: IntersectionObserverEntry[], now: number) => {
       for (const entry of entries) {
         const id = targets.get(entry.target);
@@ -90,10 +91,10 @@ export function useExposureTracker({ surface, root, active }: {
     runtime.current = { observer, gate, observeTarget, schedule, syncActive };
     syncActive();
     for (const [id, row] of elements.current) observeTarget(row.element, id);
-    document.addEventListener("visibilitychange", syncActive);
+    const stopPresence = subscribePresence(syncActive);
     window.addEventListener("focus", syncActive);
     return () => {
-      document.removeEventListener("visibilitychange", syncActive);
+      stopPresence();
       window.removeEventListener("focus", syncActive);
       observer.disconnect();
       cancelTimer();

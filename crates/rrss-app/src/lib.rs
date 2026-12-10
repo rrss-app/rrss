@@ -272,6 +272,8 @@ mod export_ts {
             WindowChromeView::decl(),
             crate::window_close::CloseChoice::decl(),
             TrayLabels::decl(),
+            WindowPresence::decl(),
+            WindowRestored::decl(),
             crate::ui_language::UiLanguageView::decl(),
             NativeDialogLabels::decl(),
             NativeWebLabels::decl(),

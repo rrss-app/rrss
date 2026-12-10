@@ -11,6 +11,15 @@ use super::complete::complete_task_checked;
 use super::spawn_db;
 
 pub async fn run_cluster_summaries(db_path: &Path, client: &reqwest::Client) -> Result<()> {
+    run_cluster_summaries_checked(db_path, client)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn run_cluster_summaries_checked(
+    db_path: &Path,
+    client: &reqwest::Client,
+) -> Result<bool> {
     let capacity = crate::scheduler::model_capacity::Capacity::for_database(db_path);
     let batch = capacity.object("cluster-summaries".into());
     let _batch_owner = batch.lock().await;
@@ -30,16 +39,23 @@ pub async fn run_cluster_summaries(db_path: &Path, client: &reqwest::Client) -> 
     })
     .await?;
     let mut failed = None;
+    let mut changed = false;
     for id in jobs {
-        if let Err(error) = summarize_cluster_inner(db_path, client, id, FeedScope::All, true).await
-        {
-            if super::is_skip(&error) {
-                return Err(error);
+        match summarize_cluster_inner(db_path, client, id, FeedScope::All, true).await {
+            Ok(summary) => {
+                if !summary.is_empty() {
+                    changed = true;
+                }
             }
-            failed.get_or_insert(error);
+            Err(error) => {
+                if super::is_skip(&error) {
+                    return Err(error);
+                }
+                failed.get_or_insert(error);
+            }
         }
     }
-    failed.map_or(Ok(()), Err)
+    failed.map_or(Ok(changed), Err)
 }
 
 /// 生成并存下这组的综述，返回综述正文。输出校验不过（综述为空）时报错，旧综述保留。

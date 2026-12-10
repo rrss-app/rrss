@@ -3,12 +3,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createReactHarness } from "../test/react";
 import { FAKE_CLOCK_ORIGIN } from "../test/clock";
 import { currentExposureSession, trackExposure } from "./signals";
+import { resetPresenceForTest, setWindowPresenceForTest } from "./presence";
 import { useExposureTracker } from "./useExposureTracker";
 
 vi.mock("./signals", () => ({ trackExposure: vi.fn(), currentExposureSession: vi.fn((now: number) => String(Math.floor(now / 86_400_000))) }));
 const harness = createReactHarness();
 afterEach(() => {
   harness.cleanup();
+  resetPresenceForTest();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -208,4 +210,35 @@ it("forwards exploration through the dwell gate", async () => {
   probe.intersect(2, 0.5);
   await clock.advance(1000);
   expect(trackExposure).toHaveBeenCalledExactlyOnceWith(2, "focus", 1, FAKE_CLOCK_ORIGIN, false, true);
+});
+
+it("suppresses exposures and UTC midnight rotation when host presence is hidden even if document stays visible", async () => {
+  const clock = harness.useClock();
+  vi.setSystemTime(FAKE_CLOCK_ORIGIN + 86_400_000 - 1500);
+  const probe = setup();
+  probe.intersect(1, 1);
+  await clock.advance(1000);
+  expect(trackExposure).toHaveBeenCalledTimes(1);
+
+  // Windows/Wayland: document.visibilityState stays "visible", host reports tray or minimized.
+  act(() => setWindowPresenceForTest("tray"));
+  expect(vi.getTimerCount()).toBe(0);
+  vi.mocked(currentExposureSession).mockClear();
+
+  // Crossing UTC midnight while hidden must neither rotate the session nor record exposures.
+  await clock.advance(10_000);
+  probe.intersect(1, 1);
+  probe.intersect(2, 1);
+  await clock.advance(5_000);
+  expect(currentExposureSession).not.toHaveBeenCalled();
+  expect(trackExposure).toHaveBeenCalledTimes(1);
+
+  // Returning to shown rotates once and requires a fresh 1s dwell.
+  act(() => setWindowPresenceForTest("shown"));
+  expect(currentExposureSession).toHaveBeenCalled();
+  probe.intersect(1, 1);
+  await clock.advance(999);
+  expect(trackExposure).toHaveBeenCalledTimes(1);
+  await clock.advance(1);
+  expect(trackExposure).toHaveBeenCalledTimes(2);
 });

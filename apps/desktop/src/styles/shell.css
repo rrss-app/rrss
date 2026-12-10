@@ -210,17 +210,20 @@
    主窗口没有系统标题栏：各页 48px 顶栏兼作标题栏（`data-tauri-drag-region`），三键固定在右上角、所有叠层之上。
    Windows：46×48 方键，关闭键悬停红底；GNOME：24px 圆键，间隔 8px。宽度与 tokens.css 的 --window-controls-w 一致。 */
 .window-controls { position: fixed; top: 0; right: 0; z-index: var(--z-titlebar); display: flex; height: var(--titlebar-h); }
-.window-controls button { padding: 0; border-radius: 0; color: var(--text-2); }
+/* 禁用全局 button 的 background 过渡与原生 :hover，避免收进托盘前冻结红底淡出或恢复后残留悬停态。 */
+.window-controls button { padding: 0; border-radius: 0; color: var(--text-2); transition: none; }
 .window-controls svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
-.window-controls button:hover { background: var(--tint-hover); color: var(--text); }
+.window-controls button:hover { background: transparent; color: var(--text-2); }
+.window-controls button[data-hover] { background: var(--tint-hover); color: var(--text); }
 .window-controls button:not(:disabled):active { background: var(--tint-press); }
 .window-controls[data-style="windows"] button { width: 46px; height: 100%; }
 .window-controls[data-style="windows"] svg { stroke-width: 1; }
-.window-controls[data-style="windows"] .window-close:hover { background: var(--window-close); color: var(--on-window-close); }
+.window-controls[data-style="windows"] .window-close[data-hover] { background: var(--window-close); color: var(--on-window-close); }
 .window-controls[data-style="windows"] .window-close:not(:disabled):active { background: color-mix(in srgb, var(--window-close) 82%, #000); color: var(--on-window-close); }
 .window-controls[data-style="gnome"] { align-items: center; gap: 8px; padding: 0 12px; }
 .window-controls[data-style="gnome"] button { width: 24px; height: 24px; border-radius: 50%; background: var(--tint-hover); }
-.window-controls[data-style="gnome"] button:hover { background: var(--tint-press); }
+.window-controls[data-style="gnome"] button:hover { background: var(--tint-hover); color: var(--text-2); }
+.window-controls[data-style="gnome"] button[data-hover] { background: var(--tint-press); color: var(--text); }
 .window-controls[data-style="gnome"] svg { stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- 会话文件夹与归档 ---------- */

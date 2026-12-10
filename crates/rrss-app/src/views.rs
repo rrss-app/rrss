@@ -1871,6 +1871,23 @@ pub struct TrayLabels {
     pub quit: String,
 }
 
+// 主窗口相对桌面的可见状态：宿主去重派发，前端据此门控隐藏期曝光、时钟、标题翻译与阅读会话。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowPresence {
+    Shown,
+    Minimized,
+    Tray,
+}
+
+// 窗口从托盘唤回时携带的同步线索：隐藏时长决定轻提示还是直接采用最新第一页。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WindowRestored {
+    pub dirty_feeds: bool,
+    pub dirty_status: bool,
+    pub hidden_ms: u64,
+}
+
 // 诊断页只给数与名，句子由前端按界面语言拼。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct DiagnosticsPage {

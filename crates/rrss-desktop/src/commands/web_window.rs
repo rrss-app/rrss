@@ -128,6 +128,17 @@ async fn close_current(
     Ok(())
 }
 
+/// 收进托盘时关闭并释放当前原网页子 webview，复用既有的 `web:closed` 通知前端收起叠层。
+pub(crate) async fn close_for_tray(app: tauri::AppHandle) {
+    let Some(windows) = app.try_state::<WebWindows>() else {
+        return;
+    };
+    let mut inner = windows.inner.lock().await;
+    if let Err(error) = close_current(&app, &windows, &mut inner).await {
+        tracing::warn!(code = error.code(), "close original-page webview on tray hide failed");
+    }
+}
+
 #[tauri::command]
 pub async fn open_web_view(
     app: tauri::AppHandle,

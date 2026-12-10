@@ -85,6 +85,31 @@ describe("reading session interval accounting", () => {
     c.advance(5_000); c.model.activity(c.now()); c.model.markEnd();
     expect(c.model.finish(c.now(), "next")).toBe(result);
   });
+
+  it("inherits same-day block coverage and remaining cap from a prior snapshot without double-counting active time", () => {
+    const blocks = [{ id: 0, chars: 100 }, { id: 1, chars: 100 }];
+    // At 0.01 chars/ms, 100 chars takes 4_000ms to read (0.4 * 100 / 0.01), and total cap = 200 / 0.01 * 3 = 60_000ms.
+    const first = createReadingSession({ articleId: 9, openedAt: 1_000, via: "focus", blocks, translated: false, charsPerMs: { chinese: 0.01, english: 0.01 } });
+    first.setActive(true, 1_000);
+    first.setVisibleBlocks([0], 1_000);
+    const firstRecord = first.finish(11_000, "close");
+    expect(firstRecord).toMatchObject({ active_ms: 10_000, read_chars: 100, skimmed_chars: 0 });
+
+    const seed = first.snapshot();
+    const second = createReadingSession({ articleId: 9, openedAt: 50_000, via: "focus", blocks, translated: false, charsPerMs: { chinese: 0.01, english: 0.01 }, seed });
+    second.setActive(true, 50_000);
+    second.setVisibleBlocks([1], 50_000);
+    // Keep reading actively for 60s; remaining cap is 60_000 - 10_000 = 50_000ms.
+    for (let t = 60_000; t <= 110_000; t += 10_000) second.activity(t);
+    const secondRecord = second.finish(110_000, "back");
+    expect(secondRecord).toMatchObject({
+      opened_at: 50_000,
+      active_ms: 50_000,
+      idle_ms: 10_000,
+      read_chars: 200,
+      skimmed_chars: 0,
+    });
+  });
 });
 
 describe("visible IR text and default reading speeds", () => {

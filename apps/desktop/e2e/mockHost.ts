@@ -779,7 +779,17 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
         chatAcceptanceDelayMs: 0, chatReplyDelayMs: 0,
         holdHistory: false, holdDigestThread: false,
         /** 窗口三键的效果：最小化次数、最大化状态、是否已关闭。 */
-        window: { minimized: 0, iconic: false, maximized: false, closed: false, hidden: false, trayLabels: null as unknown, closeChoices: [] as Array<{ choice: string; remember: boolean }> },
+        window: {
+          minimized: 0,
+          iconic: false,
+          maximized: false,
+          closed: false,
+          hidden: false,
+          presence: "shown" as "shown" | "minimized" | "tray",
+          exitReady: 0,
+          trayLabels: null as unknown,
+          closeChoices: [] as Array<{ choice: string; remember: boolean }>,
+        },
         /** 外部工具检测的结果（按服务名覆盖，没写的用 `default`）；浏览器登录挂起到 `finishMcpLogin`。 */
         mcpProbe: {
           default: { ok: true, elapsed_ms: 420, error: "", hint: "", output: "", tools: [
@@ -1309,26 +1319,41 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
               }
               case "window_chrome":
                 return { controls: windowControls, tray: true };
+              case "window_presence":
+                return harness.window.presence;
+              case "window_exit_ready":
+                harness.window.exitReady += 1;
+                return;
               case "tray_install":
                 harness.window.trayLabels = args.labels;
                 return true;
               case "window_close_choice": {
                 harness.window.closeChoices.push({ choice: args.choice, remember: args.remember });
                 if (args.remember) state.settings.values = state.settings.values.map((v: { id: string; value: string }) => (v.id === "close_action" ? { id: v.id, value: args.choice } : v));
-                if (args.choice === "tray") harness.window.hidden = true;
-                else harness.window.closed = true;
+                if (args.choice === "tray") {
+                  harness.window.hidden = true;
+                  harness.window.presence = "tray";
+                  harness.emit("window:presence", "tray");
+                } else {
+                  harness.window.closed = true;
+                }
                 return;
               }
+              case "window_minimize":
               case "plugin:window|minimize":
                 // 与 Windows 一致：最小化时尺寸事件报 0×0，期间「是否最大化」为假。
                 harness.window.minimized += 1;
                 harness.window.iconic = true;
+                harness.window.presence = "minimized";
                 harness.emit("tauri://resize", { width: 0, height: 0 });
+                harness.emit("window:presence", "minimized");
                 return;
               case "plugin:window|toggle_maximize":
                 harness.window.iconic = false;
                 harness.window.maximized = !harness.window.maximized;
+                harness.window.presence = "shown";
                 harness.emit("tauri://resize", { width: 1280, height: 800 });
+                harness.emit("window:presence", "shown");
                 return;
               case "plugin:window|is_maximized":
                 return harness.window.maximized && !harness.window.iconic;
@@ -1336,8 +1361,13 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
                 // 宿主拦下关闭后按设置「关闭窗口时」处理（后台驻留）。
                 const action = state.settings.values.find((v: { id: string }) => v.id === "close_action")?.value ?? "ask";
                 if (action === "ask") harness.emit("window:close-requested", null);
-                else if (action === "tray") harness.window.hidden = true;
-                else harness.window.closed = true;
+                else if (action === "tray") {
+                  harness.window.hidden = true;
+                  harness.window.presence = "tray";
+                  harness.emit("window:presence", "tray");
+                } else {
+                  harness.window.closed = true;
+                }
                 return;
               }
               case "link_safety":

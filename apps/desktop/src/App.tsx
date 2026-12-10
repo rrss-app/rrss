@@ -3,7 +3,7 @@ import { markCloseReceived } from "./lib/closeTiming";
 import { i18n, useTranslation } from "./i18n";
 import { useFeedUpdates } from "./app/useFeedUpdates";
 import { readingMinutes } from "./lib/readingTime";
-import { api, onWindowCloseRequested, onWindowRestored, type ArticleView, type CitationView, type ThreadView } from "./lib/api";
+import { api, onWindowCloseRequested, type ArticleView, type CitationView, type ThreadView } from "./lib/api";
 import type { WebVerifyStateEvent } from "./bindings";
 import { WebLinksContext } from "./lib/webLinks";
 import { useWebLinks, WebSafetyWarning, WebWindowScene } from "./features/reader";
@@ -82,7 +82,9 @@ type Overlay = "web-warning" | "confirm" | "about" | "settings" | "feed-edit" | 
 type ReaderCitationOrigin = ReaderReturnPoint & { enter: () => void };
 
 export function App() {
-  const [queries] = useState(() => new QueryClient());
+  const [queries] = useState(() => new QueryClient({
+    defaultOptions: { queries: { refetchOnWindowFocus: false } },
+  }));
   const hash = typeof window !== "undefined" ? window.location.hash.replace("#", "") : "";
   if (hash === "probe") return <ProbePage />;
   if (hash === "render") return <RenderFixture />;
@@ -370,7 +372,7 @@ function DesktopShell() {
     const prefetch = window.setTimeout(() => primeSettingsPages(queries), 800);
     return () => window.clearTimeout(prefetch);
   }, [queries]);
-  // 后台驻留：托盘菜单文字由前端给；宿主拦下关闭后弹关闭询问；从托盘唤回时焦点直接采用最新内容。
+  // 后台驻留：托盘菜单文字由前端给；宿主拦下关闭后弹关闭询问。托盘唤回同步统一走 useFeedUpdates。
   const openOverlay = useRef(open);
   openOverlay.current = open;
   useEffect(() => {
@@ -385,9 +387,8 @@ function DesktopShell() {
       // 没有宿主（预览、组件测试）时订阅不到窗口事件，忽略即可。
       .catch(() => {});
     keep(onWindowCloseRequested((hostReceivedAt) => { markCloseReceived(hostReceivedAt); openOverlay.current("close-ask"); }));
-    keep(onWindowRestored(() => { void focus.adoptLatest(); void column.adoptLatest(); }));
     return () => { disposed = true; i18n.off("languageChanged", installTray); stops.forEach((stop) => stop()); };
-  }, [focus, column]);
+  }, []);
 
   const settingsRootRef = useRef<HTMLDivElement>(null);
   const feedEditRootRef = useRef<HTMLDivElement>(null);

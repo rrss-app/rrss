@@ -200,6 +200,50 @@ pub(super) fn snapshot(
     }
 }
 
+/// 收进托盘时把主 WebView2 标为不可见并下调内存目标，让 Chromium 停止合成并进入效率模式。
+pub(super) fn tray_hide(webview: &Webview) {
+    if let Err(error) = webview.with_webview(move |handle| unsafe {
+        let controller = handle.controller();
+        if let Err(error) = controller.SetIsVisible(false) {
+            tracing::warn!(%error, "webview2 SetIsVisible(false) failed");
+        }
+        if let Ok(view) = controller
+            .CoreWebView2()
+            .and_then(|view| view.cast::<ICoreWebView2_19>())
+        {
+            if let Err(error) =
+                view.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
+            {
+                tracing::warn!(%error, "webview2 SetMemoryUsageTargetLevel(LOW) failed");
+            }
+        }
+    }) {
+        tracing::warn!(%error, "schedule webview2 tray_hide failed");
+    }
+}
+
+/// 从托盘唤回前先恢复内存目标与可见性，再由调用方 `window.show()`，避免恢复时白屏闪烁。
+pub(super) fn tray_restore(webview: &Webview) {
+    if let Err(error) = webview.with_webview(move |handle| unsafe {
+        let controller = handle.controller();
+        if let Ok(view) = controller
+            .CoreWebView2()
+            .and_then(|view| view.cast::<ICoreWebView2_19>())
+        {
+            if let Err(error) =
+                view.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)
+            {
+                tracing::warn!(%error, "webview2 SetMemoryUsageTargetLevel(NORMAL) failed");
+            }
+        }
+        if let Err(error) = controller.SetIsVisible(true) {
+            tracing::warn!(%error, "webview2 SetIsVisible(true) failed");
+        }
+    }) {
+        tracing::warn!(%error, "schedule webview2 tray_restore failed");
+    }
+}
+
 /// tauri-build 把 `icons/icon.ico`（16–256 px 多尺寸）嵌进 exe 时用的资源 ID。
 const APP_ICON_RESOURCE: u16 = 32512;
 

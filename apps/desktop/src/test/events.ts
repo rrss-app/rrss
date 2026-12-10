@@ -1,7 +1,7 @@
-import type { SchedulerSnapshot, FeedUpdated, WebEscape, WebVerifyStateEvent, TranslationEvent, ChatContextEvent, ChatConfirmEvent, ChatErrorEvent, ChatStatusEvent, ChatStreamEvent, EmbedCoverEvent, MediaReadyEvent } from "../bindings";
+import type { SchedulerSnapshot, FeedUpdated, WebEscape, WebVerifyStateEvent, TranslationEvent, ChatContextEvent, ChatConfirmEvent, ChatErrorEvent, ChatStatusEvent, ChatStreamEvent, EmbedCoverEvent, MediaReadyEvent, WindowPresence, WindowRestored } from "../bindings";
 import { deferred, type Deferred } from "./deferred";
 
-export type EventName = "scheduler:updated" | "feed:updated" | "web:verify-state" | "web:navigated" | "web:closed" | "web:escape" | "web:download-blocked" | "chat:start" | "chat:delta" | "chat:done" | "chat:error" | "chat:status" | "chat:confirm" | "chat:context" | "media:ready" | "embed:cover" | "translate:start" | "translate:delta" | "translate:done" | "translate:error";
+export type EventName = "scheduler:updated" | "feed:updated" | "web:verify-state" | "web:navigated" | "web:closed" | "web:escape" | "web:download-blocked" | "chat:start" | "chat:delta" | "chat:done" | "chat:error" | "chat:status" | "chat:confirm" | "chat:context" | "media:ready" | "embed:cover" | "translate:start" | "translate:delta" | "translate:done" | "translate:error" | "window:presence" | "window:restored" | "app:before-exit";
 
 export type EventMap = {
   "scheduler:updated": SchedulerSnapshot;
@@ -24,6 +24,9 @@ export type EventMap = {
   "chat:context": ChatContextEvent;
   "media:ready": MediaReadyEvent;
   "embed:cover": EmbedCoverEvent;
+  "window:presence": WindowPresence;
+  "window:restored": WindowRestored;
+  "app:before-exit": null;
 };
 
 type Listener<K extends EventName> = { cb: (payload: EventMap[K]) => void; alive: boolean };
@@ -158,5 +161,8 @@ export function eventListenerExports(getEvents: () => EventStub | null) {
     onChatConfirm: (cb: (event: ChatConfirmEvent) => void) => events().onChatConfirm(cb),
     onMediaReady: (cb: (payload: MediaReadyEvent) => void) => events().onMediaReady(cb),
     onEmbedCover: (cb: (payload: EmbedCoverEvent) => void) => events().onEmbedCover(cb),
+    onWindowPresence: (cb: (presence: WindowPresence) => void) => events().listen("window:presence", cb),
+    onWindowRestored: (cb: (payload: WindowRestored) => void) => events().listen("window:restored", cb),
+    onBeforeExit: (cb: () => void) => events().listen("app:before-exit", () => cb()),
   };
 }

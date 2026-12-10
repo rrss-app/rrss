@@ -7,6 +7,7 @@
  */
 import { api, openExternal } from "./api";
 import { reportClientError } from "./clientLog";
+import { pageShown, subscribePresence } from "./presence";
 import type { ExposureInput, ReadSessionInput, SignalEventKind, SignalSurface } from "../bindings";
 
 const FLUSH_MS = 5_000;
@@ -100,22 +101,35 @@ export function trackReadSession(session: ReadSessionRecord): void {
   push(sessions, { row: session, exposure: exposureBefore(session.article_id, session.opened_at) });
 }
 
-/** 写出当前队列；并发调用共用同一次写入。 */
+function hasPending(): boolean {
+  return exposures.length > 0 || events.length > 0 || sessions.length > 0;
+}
+
+/** 循环写出队列直到清空；并发调用共用同一次 drain，不会吞掉在途期间新入队的记录。 */
 export function flushSignals(): Promise<void> {
-  if (flushing) return flushing;
   if (timer) {
     clearTimeout(timer);
     timer = null;
   }
-  const batch = { exposures, events, sessions };
-  exposures = [];
-  events = [];
-  sessions = [];
-  if (!batch.exposures.length && !batch.events.length && !batch.sessions.length) return Promise.resolve();
-  flushing = write(batch).finally(() => {
-    flushing = null;
-    if (exposures.length + events.length + sessions.length) schedule();
-  });
+  if (flushing) return flushing;
+  if (!hasPending()) return Promise.resolve();
+  flushing = (async () => {
+    try {
+      while (hasPending()) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        const batch = { exposures, events, sessions };
+        exposures = [];
+        events = [];
+        sessions = [];
+        await write(batch);
+      }
+    } finally {
+      flushing = null;
+    }
+  })();
   return flushing;
 }
 
@@ -142,19 +156,22 @@ async function write(batch: { exposures: PendingExposure[]; events: PendingEvent
   }
 }
 
-/** 开始定时写入，并在页面隐藏时尽量写出；返回停止函数。只在应用入口调用。 */
+/** 开始定时写入，并在离开可见态或 pagehide 时立即写出；返回停止函数。只在应用入口调用。 */
 export function startSignals(): () => void {
   started = true;
-  const onHidden = () => {
-    if (document.visibilityState === "hidden") void flushSignals();
+  let wasShown = pageShown();
+  const onPresence = () => {
+    const shown = pageShown();
+    if (wasShown && !shown) void flushSignals();
+    wasShown = shown;
   };
   const onPageHide = () => void flushSignals();
-  document.addEventListener("visibilitychange", onHidden);
+  const stopPresence = subscribePresence(onPresence);
   window.addEventListener("pagehide", onPageHide);
   schedule();
   return () => {
     started = false;
-    document.removeEventListener("visibilitychange", onHidden);
+    stopPresence();
     window.removeEventListener("pagehide", onPageHide);
     if (timer) clearTimeout(timer);
     timer = null;

@@ -41,7 +41,7 @@ pub(crate) const RAG_HITS: i64 = 6;
 /// AI 缓存只留最近 30 天；本地整理，不调模型。
 const AI_CACHE_KEEP_MS: i64 = 30 * 86_400_000;
 
-pub(crate) async fn run_housekeeping(db_path: &Path) -> Result<()> {
+pub(crate) async fn run_housekeeping(db_path: &Path) -> Result<bool> {
     let now = rrss_core::feeds::now_ms();
     let cutoff = now - AI_CACHE_KEEP_MS;
     let n = spawn_db(db_path.to_path_buf(), move |conn| {
@@ -71,7 +71,7 @@ pub(crate) async fn run_housekeeping(db_path: &Path) -> Result<()> {
     if pruned > 0 {
         tracing::info!(pruned, backed_up, "pruned old article bodies");
     }
-    Ok(())
+    Ok(pruned > 0)
 }
 
 pub(crate) fn is_skip(err: &anyhow::Error) -> bool {

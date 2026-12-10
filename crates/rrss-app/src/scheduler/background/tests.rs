@@ -44,7 +44,7 @@ async fn job_events_keep_their_category_across_dispatch_and_database_work() {
                                 error_kind = "fixture",
                                 "scheduled job fixture"
                             );
-                            Ok(false)
+                            Ok(JobOutcome::noop())
                         })
                         .await
                     }
@@ -176,7 +176,7 @@ async fn diagnostics_distinguish_budget_pause_from_eligible_wait_and_retry() {
 struct Started {
     job: Job,
     version: u64,
-    release: oneshot::Sender<Result<bool>>,
+    release: oneshot::Sender<Result<JobOutcome>>,
 }
 struct Harness {
     dirty: watch::Sender<u64>,
@@ -185,7 +185,7 @@ struct Harness {
     stop: watch::Sender<bool>,
     completed: watch::Receiver<u64>,
     starts: mpsc::UnboundedReceiver<Started>,
-    updates: mpsc::UnboundedReceiver<(Vec<views::BackgroundJobView>, schedule::Diagnostics, bool)>,
+    updates: mpsc::UnboundedReceiver<(Vec<views::BackgroundJobView>, schedule::Diagnostics, PublishSignal)>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Harness {
@@ -245,7 +245,7 @@ impl Harness {
             .unwrap()
             .unwrap();
     }
-    async fn update(&mut self) -> (Vec<views::BackgroundJobView>, schedule::Diagnostics, bool) {
+    async fn update(&mut self) -> (Vec<views::BackgroundJobView>, schedule::Diagnostics, PublishSignal) {
         tokio::time::timeout(Duration::from_secs(10), self.updates.recv())
             .await
             .unwrap()
@@ -256,28 +256,29 @@ impl Harness {
 #[tokio::test]
 async fn unchanged_wakes_refresh_diagnostics_without_invalidating_frontend() {
     let mut h = Harness::new();
-    assert!(h.update().await.2);
+    assert!(h.update().await.2.status);
     h.environment.send_replace(Environment::default());
-    assert!(!h.update().await.2);
+    assert!(!h.update().await.2.any());
     h.dirty.send_replace(0);
-    assert!(!h.update().await.2);
+    assert!(!h.update().await.2.any());
 
     h.dirty.send_replace(1);
-    let (running, _, invalidate) = h.update().await;
-    assert!(invalidate && running.iter().any(|job| job.state == "running"));
+    let (running, _, signal) = h.update().await;
+    assert!(signal.status && !signal.data && running.iter().any(|job| job.state == "running"));
     let start = h.next().await;
     h.environment.send_replace(Environment::default());
-    let (same, _, invalidate) = h.update().await;
+    let (same, _, signal) = h.update().await;
     assert_eq!(same, running);
-    assert!(!invalidate);
-    start.release.send(Ok(false)).unwrap();
+    assert!(!signal.any());
+    start.release.send(Ok(JobOutcome::changed(false))).unwrap();
+    let (_, _, signal) = h.update().await;
     assert!(
-        h.update().await.2,
-        "finished work still invalidates persisted data"
+        signal.data,
+        "finished work that changed data still invalidates feeds"
     );
     h.stop.send_replace(true);
-    let (stopped, _, invalidate) = h.update().await;
-    assert!(invalidate && stopped.iter().all(|job| job.state == "stopped"));
+    let (stopped, _, signal) = h.update().await;
+    assert!(signal.status && stopped.iter().all(|job| job.state == "stopped"));
     h.task.await.unwrap();
 }
 
@@ -293,7 +294,7 @@ async fn slow_summaries_and_rebuild_do_not_gate_digest_or_local_work() {
             Job::Summaries | Job::Embeddings | Job::Images => held.push(start.release),
             job => {
                 finished.push(job);
-                start.release.send(Ok(false)).unwrap();
+                start.release.send(Ok(JobOutcome::noop())).unwrap();
             }
         }
     }
@@ -301,11 +302,11 @@ async fn slow_summaries_and_rebuild_do_not_gate_digest_or_local_work() {
     assert!(!finished.contains(&Job::ClusterSummaries));
     assert_eq!(*h.completed.borrow(), 0);
     for release in held {
-        release.send(Ok(false)).unwrap();
+        release.send(Ok(JobOutcome::noop())).unwrap();
     }
     let clusters = h.next().await;
     assert_eq!(clusters.job, Job::ClusterSummaries);
-    clusters.release.send(Ok(false)).unwrap();
+    clusters.release.send(Ok(JobOutcome::noop())).unwrap();
     tokio::time::timeout(Duration::from_secs(10), h.completed.wait_for(|v| *v == 1))
         .await
         .unwrap()
@@ -329,7 +330,7 @@ async fn failure_and_panic_consume_latest_request_without_bypassing_cooldown() {
                 .send(Err(anyhow::anyhow!("injected")))
                 .unwrap(),
             Job::Clusters => drop(start.release),
-            _ => start.release.send(Ok(false)).unwrap(),
+            _ => start.release.send(Ok(JobOutcome::noop())).unwrap(),
         }
     }
     loop {
@@ -338,7 +339,7 @@ async fn failure_and_panic_consume_latest_request_without_bypassing_cooldown() {
             Some(start) = h.starts.recv() => {
                 assert!(!matches!(start.job, Job::Summaries | Job::Clusters));
                 assert_ne!(start.version, 2);
-                start.release.send(Ok(false)).unwrap();
+                start.release.send(Ok(JobOutcome::noop())).unwrap();
             }
             _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("finite request stuck behind cooldown"),
         }
@@ -353,32 +354,32 @@ async fn object_changes_only_wake_derived_jobs_and_do_not_lose_changes_during_wo
     h.derived.send_replace(1);
     let first = h.next().await;
     assert_eq!(first.job, Job::Clusters);
-    let (running, _, invalidate) = h.update().await;
-    assert!(invalidate);
+    let (running, _, signal) = h.update().await;
+    assert!(signal.status && !signal.data);
     h.derived.send_replace(2);
     h.derived.send_replace(3);
-    let (same, diagnostics, invalidate) = h.update().await;
+    let (same, diagnostics, signal) = h.update().await;
     assert_eq!(same, running);
-    assert!(!invalidate);
+    assert!(!signal.any());
     assert!(diagnostics.snapshot()[Job::Clusters as usize].pending_batches > 0);
-    first.release.send(Ok(false)).unwrap();
+    first.release.send(Ok(JobOutcome::changed(false))).unwrap();
     let next = h.next().await;
     assert_eq!(next.job, Job::Clusters);
-    let (same, _, invalidate) = h.update().await;
+    let (same, _, signal) = h.update().await;
     assert_eq!(same, running);
     assert!(
-        invalidate,
+        signal.data,
         "completed data must be invalidated even when immediately reclaimed"
     );
-    next.release.send(Ok(false)).unwrap();
+    next.release.send(Ok(JobOutcome::changed(false))).unwrap();
     let interests = h.next().await;
     assert_eq!(interests.job, Job::Interests);
-    interests.release.send(Ok(false)).unwrap();
+    interests.release.send(Ok(JobOutcome::changed(false))).unwrap();
     // A later finite request proves completion consumed only the claimed dirty
     // version; no summary, embedding or digest was created by the changes.
     h.dirty.send_replace(1);
     for _ in 0..JOBS.len() {
-        h.next().await.release.send(Ok(false)).unwrap();
+        h.next().await.release.send(Ok(JobOutcome::noop())).unwrap();
     }
     tokio::time::timeout(Duration::from_secs(10), h.completed.wait_for(|v| *v == 1))
         .await
@@ -629,10 +630,10 @@ async fn independent_digest_timer_runs_while_summary_and_rebuild_remain_busy() {
             Job::Summaries | Job::Embeddings => held.push(started.release),
             Job::Daily => {
                 daily += 1;
-                started.release.send(Ok(false)).unwrap();
+                started.release.send(Ok(JobOutcome::noop())).unwrap();
             }
             _ => {
-                started.release.send(Ok(false)).unwrap();
+                started.release.send(Ok(JobOutcome::noop())).unwrap();
             }
         }
     }
@@ -731,4 +732,111 @@ async fn manual_job_result_channel_retains_domain_codes() {
         assert_eq!(ui.code(), code);
     }
     scheduler.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn periodic_noop_digest_checks_emit_no_status_or_data_invalidation() {
+    let mut h = Harness::new();
+    let _ = h.update().await;
+    h.environment.send_replace(Environment {
+        automatic: true,
+        day: "2026-12-09".into(),
+        ..Default::default()
+    });
+    // Complete the initial startup catch-up wave so Summaries/Housekeeping/Images are 15 min out,
+    // leaving only Daily/Weekly waking on the 60 s timer.
+    let mut weekly_seen = false;
+    let mut summaries_seen = false;
+    while !(weekly_seen && summaries_seen) {
+        let started = tokio::time::timeout(Duration::from_secs(20 * 60), h.starts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if started.job == Job::Weekly {
+            weekly_seen = true;
+        }
+        if started.job == Job::Summaries {
+            summaries_seen = true;
+        }
+        started.release.send(Ok(JobOutcome::noop())).unwrap();
+    }
+    // Wait briefly for ClusterSummaries (depends on Summaries) to finish if it was immediately claimed.
+    while let Ok(Some(started)) =
+        tokio::time::timeout(Duration::from_secs(1), h.starts.recv()).await
+    {
+        started.release.send(Ok(JobOutcome::noop())).unwrap();
+    }
+    tokio::task::yield_now().await;
+    while h.updates.try_recv().is_ok() {}
+
+    // Next 60 s periodic checks for Daily & Weekly find nothing to do: neither status nor data fires.
+    let mut saw_daily = false;
+    let mut saw_weekly = false;
+    while !(saw_daily && saw_weekly) {
+        let started = tokio::time::timeout(Duration::from_secs(120), h.starts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        while let Ok((_, _, signal)) = h.updates.try_recv() {
+            assert!(
+                !signal.any(),
+                "periodic check claim for {:?} should not notify frontend: {:?}",
+                started.job,
+                signal
+            );
+        }
+        if started.job == Job::Daily {
+            saw_daily = true;
+        }
+        if started.job == Job::Weekly {
+            saw_weekly = true;
+        }
+        started.release.send(Ok(JobOutcome::noop())).unwrap();
+        let (_, _, finish_signal) = h.update().await;
+        assert!(
+            !finish_signal.any(),
+            "periodic no-op finish for {:?} should not notify frontend: {:?}",
+            started.job,
+            finish_signal
+        );
+    }
+
+    // When a periodic check actually writes a digest, data invalidation fires immediately.
+    loop {
+        let started = tokio::time::timeout(Duration::from_secs(120), h.starts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        while h.updates.try_recv().is_ok() {}
+        if started.job == Job::Daily {
+            started.release.send(Ok(JobOutcome::changed(false))).unwrap();
+            let (_, _, finish_signal) = h.update().await;
+            assert!(finish_signal.data, "persisted digest must invalidate frontend");
+            break;
+        }
+        started.release.send(Ok(JobOutcome::noop())).unwrap();
+        let _ = h.update().await;
+    }
+
+    // When a periodic check hits a pause/error, status notification fires without feed invalidation.
+    loop {
+        let started = tokio::time::timeout(Duration::from_secs(120), h.starts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        while h.updates.try_recv().is_ok() {}
+        if started.job == Job::Weekly {
+            started
+                .release
+                .send(Err(rrss_core::Error::DailyBudgetExhausted.into()))
+                .unwrap();
+            let (_, _, finish_signal) = h.update().await;
+            assert!(finish_signal.status && !finish_signal.data);
+            break;
+        }
+        started.release.send(Ok(JobOutcome::noop())).unwrap();
+        let _ = h.update().await;
+    }
+
+    h.stop().await;
 }

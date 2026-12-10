@@ -356,6 +356,42 @@ impl Job {
 pub(super) mod schedule;
 use schedule::{Environment, Pending};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct JobOutcome {
+    pub changed: bool,
+    pub more: bool,
+}
+
+impl JobOutcome {
+    #[cfg(test)]
+    pub(super) const fn noop() -> Self {
+        Self {
+            changed: false,
+            more: false,
+        }
+    }
+
+    pub(super) const fn changed(more: bool) -> Self {
+        Self {
+            changed: true,
+            more,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct PublishSignal {
+    pub status: bool,
+    pub data: bool,
+}
+
+impl PublishSignal {
+    #[cfg(test)]
+    pub(super) const fn any(self) -> bool {
+        self.status || self.data
+    }
+}
+
 /// Only this loop owns the per-category state. At most one task per lane exists;
 /// database work and resource waits run in workers, never inside the loop.
 async fn coordinate<F, Fut>(
@@ -365,25 +401,28 @@ async fn coordinate<F, Fut>(
     completed: watch::Sender<u64>,
     mut environment: watch::Receiver<Environment>,
     mut run: F,
-    update: impl Fn(Vec<views::BackgroundJobView>, schedule::Diagnostics, bool),
+    update: impl Fn(Vec<views::BackgroundJobView>, schedule::Diagnostics, PublishSignal),
 ) where
     F: FnMut(Job, u64) -> Fut,
-    Fut: std::future::Future<Output = Result<bool>> + Send + 'static,
+    Fut: std::future::Future<Output = Result<JobOutcome>> + Send + 'static,
 {
     let mut pending = Pending::default();
     let mut workers = JoinSet::new();
     let mut owners = HashMap::new();
     let mut previous = Vec::new();
-    let mut finished_work = false;
-    let mut publish = |pending: &Pending, finished_work: bool| {
+    let mut changed_work = false;
+    let mut publish = |pending: &Pending, changed_work: bool| {
         let snapshot = pending.snapshot();
         // Diagnostics must stay current even on an unchanged metadata wake.
-        // A completion may immediately reclaim the same generation (catch-up),
-        // leaving the public state unchanged despite new database facts.
-        let invalidate = snapshot != previous || finished_work;
+        // A completion that persisted new database facts must invalidate feeds
+        // even when it immediately reclaims the same generation (catch-up).
+        let signal = PublishSignal {
+            status: snapshot != previous,
+            data: changed_work,
+        };
         log_budget_changes(&previous, &snapshot);
         previous.clone_from(&snapshot);
-        update(snapshot, pending.diagnostics(), invalidate);
+        update(snapshot, pending.diagnostics(), signal);
     };
     loop {
         if *stop.borrow() {
@@ -417,7 +456,7 @@ async fn coordinate<F, Fut>(
                 owners.insert(task.id(), job);
             }
         }
-        publish(&pending, std::mem::take(&mut finished_work));
+        publish(&pending, std::mem::take(&mut changed_work));
         let deadline = pending.deadline();
         completed.send_if_modified(|done| {
             let version = pending.completed();
@@ -447,8 +486,9 @@ async fn coordinate<F, Fut>(
                 if let Err(error) = &outcome && reason != Some("budget") {
                     tracing::warn!(job = rrss_core::logsafe::unless_in_span("job", format!("{job:?}").to_lowercase()), error = %crate::log::error(error.as_ref()), "background job did not complete");
                 }
-                pending.finish(job, reason, outcome.unwrap_or(false), tokio::time::Instant::now());
-                finished_work = true;
+                let finished = outcome.unwrap_or_default();
+                pending.finish(job, reason, finished.more, tokio::time::Instant::now());
+                changed_work |= finished.changed;
             }
         }
     }
@@ -456,7 +496,7 @@ async fn coordinate<F, Fut>(
     // spawn_blocking transactions or independent received-usage accounting.
     workers.shutdown().await;
     pending.stop(tokio::time::Instant::now());
-    publish(&pending, finished_work);
+    publish(&pending, changed_work);
 }
 
 /// Embedding waits until the vector space can be written again.
@@ -546,11 +586,14 @@ pub(super) async fn drive(shared: Arc<Shared>) {
                 execute(state, job).await
             })
         },
-        |snapshot, diagnostics, invalidate| {
+        |snapshot, diagnostics, signal| {
             *shared.background_diagnostics.lock().unwrap() = diagnostics;
-            if invalidate {
+            if signal.data {
                 shared.background_status.send_replace(snapshot);
                 shared.invalidate();
+            } else if signal.status {
+                shared.background_status.send_replace(snapshot);
+                shared.notify_status();
             }
         },
     );
@@ -680,7 +723,7 @@ impl Drop for SummaryCandidates {
     }
 }
 
-async fn execute(shared: Arc<Shared>, job: Job) -> Result<bool> {
+async fn execute(shared: Arc<Shared>, job: Job) -> Result<JobOutcome> {
     use crate::jobs;
     let _local = if job.lane() == Lane::Local {
         Some(shared.capacity.local.lock().await)
@@ -703,32 +746,61 @@ async fn execute(shared: Arc<Shared>, job: Job) -> Result<bool> {
             return Err(space_paused());
         }
     }
-    let result = match job {
+    match job {
         Job::Summaries | Job::ClusterSummaries | Job::Embeddings | Job::Daily | Job::Weekly => {
             let client = shared.network.client(NetworkScope::Api).await?;
             match job {
-                Job::Summaries => jobs::run_focus_summaries(&shared.path, &client).await,
-                Job::ClusterSummaries => jobs::run_cluster_summaries(&shared.path, &client).await,
+                Job::Summaries => Ok(JobOutcome {
+                    changed: jobs::run_focus_summaries_checked(&shared.path, &client).await?,
+                    more: false,
+                }),
+                Job::ClusterSummaries => Ok(JobOutcome {
+                    changed: jobs::run_cluster_summaries_checked(&shared.path, &client).await?,
+                    more: false,
+                }),
                 Job::Embeddings => {
                     jobs::run_embed_queue(&shared.path, &client).await?;
-                    return jobs::embeddings::has_pending(&shared.path).await;
+                    Ok(JobOutcome::changed(
+                        jobs::embeddings::has_pending(&shared.path).await?,
+                    ))
                 }
-                Job::Daily => jobs::run_digest(&shared.path, &client, "daily", false).await,
-                Job::Weekly => jobs::run_digest(&shared.path, &client, "weekly", false).await,
+                Job::Daily => Ok(JobOutcome {
+                    changed: jobs::run_digest_checked(&shared.path, &client, "daily", false)
+                        .await?,
+                    more: false,
+                }),
+                Job::Weekly => Ok(JobOutcome {
+                    changed: jobs::run_digest_checked(&shared.path, &client, "weekly", false)
+                        .await?,
+                    more: false,
+                }),
                 _ => unreachable!(),
             }
         }
-        Job::Clusters => jobs::run_cluster_jobs(&shared.path).await,
-        Job::Interests => jobs::run_interest_boost(&shared.path).await,
-        Job::Housekeeping => jobs::run_housekeeping(&shared.path).await,
-        Job::Images => {
-            if let Some(data_dir) = shared.path.parent() {
-                crate::image_preload::run(&shared.path, data_dir, &shared.network).await;
-            }
-            Ok(())
+        Job::Clusters => {
+            jobs::run_cluster_jobs(&shared.path).await?;
+            Ok(JobOutcome::changed(false))
         }
-    };
-    result.map(|_| false)
+        Job::Interests => {
+            jobs::run_interest_boost(&shared.path).await?;
+            Ok(JobOutcome::changed(false))
+        }
+        Job::Housekeeping => Ok(JobOutcome {
+            changed: jobs::run_housekeeping(&shared.path).await?,
+            more: false,
+        }),
+        Job::Images => {
+            let changed = if let Some(data_dir) = shared.path.parent() {
+                crate::image_preload::run(&shared.path, data_dir, &shared.network).await
+            } else {
+                false
+            };
+            Ok(JobOutcome {
+                changed,
+                more: false,
+            })
+        }
+    }
 }
 
 #[cfg(test)]

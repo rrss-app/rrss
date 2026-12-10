@@ -34,6 +34,8 @@ mod native {
         Ok(())
     }
     pub fn window_icons(_: &tauri::WebviewWindow) {}
+    pub fn tray_hide(_: &tauri::Webview) {}
+    pub fn tray_restore(_: &tauri::Webview) {}
     pub fn page_title(_: tauri::webview::PlatformWebview) -> Result<Option<String>, UiError> {
         Err(UiError::from(WebError::SnapshotUnimplemented))
     }
@@ -43,6 +45,14 @@ mod native {
     ) {
         let _ = send.send(Err(UiError::from(WebError::SnapshotUnimplemented)));
     }
+}
+
+pub fn tray_hide(webview: &tauri::Webview) {
+    native::tray_hide(webview);
+}
+
+pub fn tray_restore(webview: &tauri::Webview) {
+    native::tray_restore(webview);
 }
 
 /// 主窗口的任务栏与标题栏图标。Windows 上 Tauri 只给窗口一张 256 px 位图，由系统临时缩小，

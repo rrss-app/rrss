@@ -587,6 +587,11 @@ export function createPerfHostFactory(payload: HostPayload): PerfHost {
         return { setting: "system", language: "zh-CN" };
       case "window_chrome":
         return { controls: "windows", tray: true };
+      case "window_presence":
+        return "shown";
+      case "window_exit_ready":
+      case "window_minimize":
+        return null;
       case "tray_install":
         return true;
       case "plugin:window|is_maximized":

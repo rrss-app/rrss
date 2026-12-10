@@ -8,6 +8,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { TITLE_TRANSLATE_BATCH, type ArticleView } from "../bindings";
 import { api } from "./api";
+import { pageShown, subscribePresence } from "./presence";
 
 const PAUSE_MS = 10 * 60_000;
 const DEBOUNCE_MS = 120;
@@ -16,7 +17,16 @@ const RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000];
 
 type Transport = (ids: number[]) => ReturnType<typeof api.translateTitles>;
 
-export function createTitleTranslations(send: Transport = (ids) => api.translateTitles(ids), now = () => Date.now()) {
+type PresenceSource = {
+  isShown: () => boolean;
+  subscribe: (cb: () => void) => () => void;
+};
+
+export function createTitleTranslations(
+  send: Transport = (ids) => api.translateTitles(ids),
+  now = () => Date.now(),
+  presence: PresenceSource = { isShown: pageShown, subscribe: subscribePresence },
+) {
   const titles = new Map<number, string>();
   /** 不再请求的：后端说不生效，或重试次数用完。 */
   const settled = new Set<number>();
@@ -32,17 +42,19 @@ export function createTitleTranslations(send: Transport = (ids) => api.translate
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   /** 每次 `reset` 加一，丢弃迟到的回复。 */
   let generation = 0;
-  /** 卡片重新登记的信号：`reset`、暂停或重试到期时加一。 */
+  /** 卡片重新登记的信号：`reset`、暂停/重试到期或窗口回到前台时加一。 */
   let round = 0;
+  let visible = presence.isShown();
 
   const emit = () => { for (const listener of listeners) listener(); };
   const schedule = () => {
-    if (timer !== undefined || inflight || queue.size === 0) return;
+    if (!presence.isShown() || timer !== undefined || inflight || queue.size === 0) return;
     timer = setTimeout(() => { timer = undefined; void flush(); }, DEBOUNCE_MS);
   };
-  /** 在下一个到期时刻（暂停结束或最早的重试）唤醒屏幕上的卡片。 */
+  /** 在下一个到期时刻（暂停结束或最早的重试）唤醒屏幕上的卡片；窗口隐藏时不挂定时器。 */
   const arm = () => {
     clearTimeout(wakeTimer); wakeTimer = undefined;
+    if (!presence.isShown()) return;
     const t = now();
     let next = pausedUntil > t ? pausedUntil : Infinity;
     if (next === Infinity) {
@@ -51,6 +63,20 @@ export function createTitleTranslations(send: Transport = (ids) => api.translate
     if (next === Infinity) return;
     wakeTimer = setTimeout(() => { wakeTimer = undefined; round++; emit(); arm(); }, next - t);
   };
+  const stopPresence = presence.subscribe(() => {
+    const shown = presence.isShown();
+    if (shown === visible) return;
+    visible = shown;
+    if (!shown) {
+      clearTimeout(timer); timer = undefined;
+      clearTimeout(wakeTimer); wakeTimer = undefined;
+      return;
+    }
+    round++;
+    emit();
+    arm();
+    schedule();
+  });
   const fail = (ids: Iterable<number>) => {
     for (const id of ids) {
       const count = (failures.get(id)?.count ?? 0) + 1;
@@ -59,7 +85,7 @@ export function createTitleTranslations(send: Transport = (ids) => api.translate
     }
   };
   async function flush() {
-    if (inflight || queue.size === 0) return;
+    if (!presence.isShown() || inflight || queue.size === 0) return;
     if (now() < pausedUntil) { queue.clear(); return; }
     const ids = [...queue].slice(0, TITLE_TRANSLATE_BATCH);
     for (const id of ids) { queue.delete(id); active.add(id); }
@@ -89,8 +115,9 @@ export function createTitleTranslations(send: Transport = (ids) => api.translate
   }
 
   return {
-    /** 登记一条需要译文的标题；已翻过、不再请求、在途、正在排队、暂停中或还没到重试时间的忽略。 */
+    /** 登记一条需要译文的标题；窗口隐藏、已翻过、不再请求、在途、正在排队、暂停中或还没到重试时间的忽略。 */
     request(id: number) {
+      if (!presence.isShown()) return;
       if (titles.has(id) || settled.has(id) || queue.has(id) || active.has(id)) return;
       const t = now();
       if (t < pausedUntil || t < (failures.get(id)?.at ?? 0)) return;
@@ -100,6 +127,11 @@ export function createTitleTranslations(send: Transport = (ids) => api.translate
     get: (id: number) => titles.get(id),
     round: () => round,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    dispose() {
+      stopPresence();
+      clearTimeout(timer); timer = undefined;
+      clearTimeout(wakeTimer); wakeTimer = undefined;
+    },
     /** 设置变了（开关、目标语言、服务）：清掉失败与暂停记录，已到的译文作废。 */
     reset() {
       generation++; round++;

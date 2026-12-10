@@ -61,6 +61,8 @@ import type {
   DiagnosticsPage,
   DiagnosticCount,
   WindowChromeView,
+  WindowPresence,
+  WindowRestored,
   CloseChoice,
   TrayLabels,
   UiLanguageView,
@@ -273,6 +275,8 @@ export type {
   ReaderView,
   RelatedArticleView,
   CloseChoice,
+  WindowPresence,
+  WindowRestored,
   TrayLabels,
   UiLanguageView,
   RefreshOperation,
@@ -429,6 +433,10 @@ export const api = {
   /** 首帧前取一次：设置原值与宿主解析出的界面语言。浏览器预览没有宿主时为 null。 */
   uiLanguage: (): Promise<UiLanguageView | null> => isTauri() ? invoke<UiLanguageView>("ui_language") : Promise.resolve(null),
   windowChrome: (): Promise<WindowChromeView | null> => isTauri() ? invoke<WindowChromeView>("window_chrome") : Promise.resolve(null),
+  /** 查询主窗口当前可见状态（初始化防事件竞态）；无宿主时视为 shown。 */
+  windowPresence: (): Promise<WindowPresence> => isTauri() ? invoke<WindowPresence>("window_presence") : Promise.resolve("shown"),
+  /** 退出前收尾完成后的回执；无宿主时为空操作。 */
+  windowExitReady: (): Promise<void> => isTauri() ? invoke<void>("window_exit_ready") : Promise.resolve(),
   /** 关闭询问的结果：隐藏到托盘或退出程序；`remember` 时写进设置「关闭窗口时」。 */
   windowCloseChoice: (choice: CloseChoice, remember: boolean) => invoke<void>("window_close_choice", { choice, remember }),
   /** 建托盘或换菜单文字（文字由前端给）；没有宿主或托盘不可用时为 false。 */
@@ -740,9 +748,21 @@ export function onWindowCloseRequested(cb: (hostReceivedAt: number | null) => vo
   return onWebEvent<number | null>("window:close-requested", cb);
 }
 
+const LEGACY_WINDOW_RESTORED: WindowRestored = { dirty_feeds: true, dirty_status: false, hidden_ms: 3_600_000 };
+
 /** 窗口从托盘唤回（托盘图标、托盘菜单或再次启动）；最小化后恢复不算。 */
-export function onWindowRestored(cb: () => void): Promise<UnlistenFn> {
-  return onWebEvent<null>("window:restored", () => cb());
+export function onWindowRestored(cb: (payload: WindowRestored) => void): Promise<UnlistenFn> {
+  return onWebEvent<WindowRestored | null>("window:restored", (payload) => cb(payload ?? LEGACY_WINDOW_RESTORED));
+}
+
+/** 主窗口可见状态变化（shown / minimized / tray），宿主侧已去重。 */
+export function onWindowPresence(cb: (presence: WindowPresence) => void): Promise<UnlistenFn> {
+  return onWebEvent<WindowPresence>("window:presence", cb);
+}
+
+/** 宿主准备退出前派发：让前端结束当前阅读会话并写出信号队列，完成后调 `api.windowExitReady()`。 */
+export function onBeforeExit(cb: () => void): Promise<UnlistenFn> {
+  return onWebEvent<null>("app:before-exit", () => cb());
 }
 
 export function onWebVerifyState(cb: (event: WebVerifyStateEvent) => void): Promise<UnlistenFn> {
@@ -774,7 +794,7 @@ export function onSchedulerUpdated(changed: (snapshot: SchedulerSnapshot) => voi
 
 /** 窗口三键的动作与最大化状态；只在有宿主时调用。 */
 export const windowControls = {
-  minimize: () => getCurrentWindow().minimize(),
+  minimize: () => (isTauri() ? invoke<void>("window_minimize") : getCurrentWindow().minimize()),
   toggleMaximize: () => getCurrentWindow().toggleMaximize(),
   close: () => getCurrentWindow().close(),
   isMaximized: () => getCurrentWindow().isMaximized(),

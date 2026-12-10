@@ -1,13 +1,20 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TITLE_TRANSLATE_BATCH, type TitleTranslations } from "../bindings";
+import { resetPresenceForTest, setWindowPresenceForTest } from "./presence";
 import { createTitleTranslations } from "./titleTranslations";
 
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+const stores: Array<ReturnType<typeof createTitleTranslations>> = [];
+beforeEach(() => { vi.useFakeTimers(); resetPresenceForTest(); });
+afterEach(() => {
+  while (stores.length) stores.pop()!.dispose();
+  resetPresenceForTest();
+  vi.useRealTimers();
+});
 
 function setup(reply: (ids: number[]) => Promise<TitleTranslations>) {
   const send = vi.fn(reply);
   const store = createTitleTranslations(send, () => Date.now());
+  stores.push(store);
   return { store, send };
 }
 
@@ -144,6 +151,44 @@ it("does not wake for earlier failures while paused", async () => {
   expect(store.round()).toBe(1);
   expect(send).toHaveBeenCalledTimes(3);
   expect(send.mock.calls[2][0]).toEqual([1, 2]);
+  expect(store.get(1)).toBe("T1");
+  expect(store.get(2)).toBe("T2");
+});
+
+it("gates requests and retry timers while minimized or in tray, then bumps round on return", async () => {
+  let failOnce = true;
+  const { store, send } = setup(async (ids) => {
+    if (failOnce) { failOnce = false; return { titles: [], failed: ids }; }
+    return done(ids);
+  });
+
+  // Fail article 1 so a 30s retry wakeTimer is armed.
+  store.request(1);
+  await settle();
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // Hide (minimized): clears wakeTimer and drops new registrations from cards mounted while hidden.
+  setWindowPresenceForTest("minimized");
+  expect(vi.getTimerCount()).toBe(0);
+  store.request(2);
+  await minutes(5);
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // Cards subscribe to round and re-register on return to foreground.
+  const mountedCards = [1, 2];
+  let lastRound = store.round();
+  store.subscribe(() => {
+    if (store.round() !== lastRound) {
+      lastRound = store.round();
+      for (const id of mountedCards) store.request(id);
+    }
+  });
+
+  setWindowPresenceForTest("shown");
+  expect(store.round()).toBe(1);
+  await settle();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0]).toEqual([1, 2]);
   expect(store.get(1)).toBe("T1");
   expect(store.get(2)).toBe("T2");
 });

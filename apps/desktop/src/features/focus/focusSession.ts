@@ -311,9 +311,10 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   }
 
   /**
-   * 后台静默取第一页：未开始浏览时直接采用新内容；开始后就地更新并提示。
+   * 后台静默取第一页：`autoAdopt` 为真且未开始浏览时直接采用新内容；否则就地更新并用「有 N 篇新内容」提示。
    */
-  async function backgroundChanged(tree?: FeedTree) {
+  async function backgroundChanged(tree?: FeedTree, options?: { autoAdopt?: boolean }) {
+    const autoAdopt = options?.autoAdopt ?? true;
     ++feedsGeneration;
     if (!active) return;
     if (tree) applyFeeds(tree);
@@ -342,7 +343,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       for (const row of page.articles) if (row.row_kind === 0) pendingIds.delete(row.id);
     }
     pendingPage = pendingIds.size ? latest : null;
-    if (pendingPage && !browsingStarted) {
+    if (pendingPage && autoAdopt && !browsingStarted) {
       viewport?.resetTop();
       adoptPending();
       return;
@@ -375,11 +376,13 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   }
 
   /**
-   * 从托盘唤回时：当作重新开始，直接采用最新的第一页并回到顶部，
+   * 从托盘长时间唤回时：当作重新开始，直接采用最新的第一页并回到顶部，
    * 不显示「有 N 篇新内容」；不出骨架屏。本地已读 / 收藏写入先落库再读。
    */
-  async function adoptLatest() {
+  async function adoptLatest(tree?: FeedTree) {
+    ++feedsGeneration;
     if (!active) return;
+    if (tree) applyFeeds(tree);
     browsingStarted = false;
     if (state.loading || !state.page?.articles.length) return reload();
     const gen = generation;

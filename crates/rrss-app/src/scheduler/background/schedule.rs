@@ -32,6 +32,8 @@ struct Slot {
     duration: rrss_core::db::metrics::Distribution,
     requested: u64,
     running: Option<u64>,
+    /// 仅由周期定时器唤醒且无挂起请求/脏批次的例行检查：不在公开快照里制造 `pending ↔ running` 抖动。
+    periodic: bool,
     completed: u64,
     outcome: Option<&'static str>,
     dirty: u64,
@@ -165,12 +167,17 @@ impl Pending {
             return None;
         }
         let current = &mut self.slots[job as usize];
+        let periodic = timed
+            && slot.requested <= slot.completed
+            && slot.dirty <= slot.dirty_completed
+            && slot.outcome.is_none();
         current.attempts += 1;
         current.retries += u64::from(slot.failures > 0);
         current.started = Some(now);
         current.waiting_since = None;
         current.dirty_running = slot.dirty;
         current.running = Some(slot.requested);
+        current.periodic = periodic;
         current.next = None;
         Some(slot.requested)
     }
@@ -186,6 +193,7 @@ impl Pending {
             slot.pauses += 1;
         }
         slot.completed = slot.running.take().expect("only an owned job can finish");
+        slot.periodic = false;
         slot.outcome = outcome;
         slot.dirty_completed = slot.dirty_running;
         slot.backlog = more;
@@ -262,7 +270,7 @@ impl Pending {
         JOBS.iter()
             .map(|job| {
                 let slot = self.slots[*job as usize];
-                let state = slot.state();
+                let state = slot.public_state();
                 views::BackgroundJobView {
                     kind: format!("{job:?}").to_lowercase(),
                     generation: slot.running.unwrap_or(slot.requested),
@@ -283,6 +291,7 @@ impl Pending {
                 slot.duration.record(now.saturating_duration_since(started));
             }
             slot.running = None;
+            slot.periodic = false;
             slot.next = None;
             slot.waiting_since = None;
             slot.outcome = Some("stopped");
@@ -291,6 +300,14 @@ impl Pending {
 }
 
 impl Slot {
+    fn public_state(&self) -> &'static str {
+        if self.running.is_some() && self.periodic && self.outcome.is_none() {
+            "pending"
+        } else {
+            self.state()
+        }
+    }
+
     fn state(&self) -> &'static str {
         if self.outcome == Some("stopped") {
             "stopped"

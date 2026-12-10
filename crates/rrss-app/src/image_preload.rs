@@ -19,7 +19,7 @@ struct Job {
     referer: String,
 }
 
-pub async fn run(db_path: &Path, data_dir: &Path, network: &crate::network::NetworkClients) {
+pub async fn run(db_path: &Path, data_dir: &Path, network: &crate::network::NetworkClients) -> bool {
     let capacity = crate::scheduler::model_capacity::Capacity::for_database(db_path);
     let _owner = capacity.images.lock().await;
 
@@ -29,11 +29,11 @@ pub async fn run(db_path: &Path, data_dir: &Path, network: &crate::network::Netw
         Ok(jobs) => jobs,
         Err(err) => {
             tracing::warn!(error = %crate::log::error(err.as_ref()), "image preload collection failed");
-            return;
+            return false;
         }
     };
     if jobs.is_empty() {
-        return;
+        return false;
     }
     tracing::info!(count = jobs.len(), "preloading article images");
     let client = match network
@@ -43,7 +43,7 @@ pub async fn run(db_path: &Path, data_dir: &Path, network: &crate::network::Netw
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(%error, "image preload network configuration");
-            return;
+            return false;
         }
     };
     let limit = Arc::new(Semaphore::new(PRELOAD_CONCURRENCY));
@@ -77,6 +77,7 @@ pub async fn run(db_path: &Path, data_dir: &Path, network: &crate::network::Netw
         );
     }
     while set.join_next().await.is_some() {}
+    true
 }
 
 fn collect_jobs(conn: &rusqlite::Connection) -> Vec<Job> {

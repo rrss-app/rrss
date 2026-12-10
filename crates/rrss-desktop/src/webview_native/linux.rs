@@ -267,3 +267,7 @@ mod tests {
 
 /// 窗口图标沿用 Tauri 默认（512 px PNG，由桌面环境缩放）。
 pub(super) fn window_icons(_: &tauri::WebviewWindow) {}
+
+pub(super) fn tray_hide(_: &Webview) {}
+
+pub(super) fn tray_restore(_: &Webview) {}

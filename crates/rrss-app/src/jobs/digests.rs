@@ -72,7 +72,18 @@ pub async fn run_digest(
     period: &'static str,
     force: bool,
 ) -> Result<()> {
-    crate::scheduler::digest_jobs::run(db_path, client, period, force).await
+    run_digest_checked(db_path, client, period, force)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn run_digest_checked(
+    db_path: &Path,
+    client: &reqwest::Client,
+    period: &'static str,
+    force: bool,
+) -> Result<bool> {
+    crate::scheduler::digest_jobs::run_checked(db_path, client, period, force).await
 }
 
 pub(crate) async fn generate(
@@ -81,7 +92,7 @@ pub(crate) async fn generate(
     period: &'static str,
     start: i64,
     force: bool,
-) -> Result<()> {
+) -> Result<bool> {
     tokio::time::timeout(
         rrss_ai::deadline::ITEM_TIMEOUT,
         run_digest_inner(db_path, client, period, start, force),
@@ -96,7 +107,7 @@ async fn run_digest_inner(
     period: &'static str,
     start: i64,
     force: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let path = db_path.to_path_buf();
     let weekly = period == "weekly";
 
@@ -188,7 +199,7 @@ async fn run_digest_inner(
     .await?;
 
     let Some(prep) = prep else {
-        return Ok(());
+        return Ok(false);
     };
 
     let pick_ids = if prep.shallow.is_empty() {
@@ -260,7 +271,7 @@ async fn run_digest_inner(
                 "digest deep pack empty",
             ));
         }
-        return Ok(());
+        return Ok(false);
     }
 
     let task = final_task.clone();
@@ -311,7 +322,7 @@ async fn run_digest_inner(
     .await?;
     anyhow::ensure!(stored, rrss_core::Error::Jobs(rrss_core::error::JobFailure::DigestChanged));
     tracing::info!(period, "digest stored");
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

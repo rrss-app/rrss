@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { formatPublished, formatPublishedFull } from "./time";
+import { act, createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createReactHarness } from "../test/react";
+import { resetPresenceForTest, setWindowPresenceForTest } from "./presence";
+import { formatPublished, formatPublishedFull, useMinuteClock } from "./time";
 
 // 用本地日历构造时刻，断言与运行机器的时区无关。
 const at = (y: number, m: number, d: number, h = 0, min = 0, s = 0) => new Date(y, m - 1, d, h, min, s).getTime();
@@ -33,5 +36,53 @@ describe("formatPublished", () => {
   it("gives a full local time for tooltips", () => {
     expect(formatPublishedFull(at(2026, 9, 5, 7, 3))).toBe("2026年9月5日 07:03");
     expect(formatPublishedFull(null)).toBe("");
+  });
+});
+
+describe("useMinuteClock", () => {
+  const harness = createReactHarness();
+  afterEach(() => {
+    harness.cleanup();
+    resetPresenceForTest();
+    vi.restoreAllMocks();
+  });
+
+  it("stops ticking while hidden, ignores mounts while hidden, and snaps forward on restore", async () => {
+    const clock = harness.useClock();
+    const seen: number[] = [];
+    function ClockProbe() {
+      seen.push(useMinuteClock());
+      return null;
+    }
+
+    const first = harness.mount(createElement(ClockProbe));
+    expect(vi.getTimerCount()).toBe(1);
+    const start = seen.at(-1)!;
+
+    await clock.advance(60_000);
+    expect(seen.at(-1)).toBe(start + 60_000);
+
+    // Hide to tray: interval must be cleared so background renderer stays idle.
+    act(() => setWindowPresenceForTest("tray"));
+    expect(vi.getTimerCount()).toBe(0);
+
+    // A second subscriber mounting while hidden must not restart the interval.
+    const second = harness.mount(createElement(ClockProbe));
+    expect(vi.getTimerCount()).toBe(0);
+    const rendersBefore = seen.length;
+    await clock.advance(10 * 60_000);
+    expect(seen.length).toBe(rendersBefore);
+
+    // Restoring immediately snaps time forward and resumes 60s ticks.
+    act(() => setWindowPresenceForTest("shown"));
+    expect(seen.at(-1)).toBe(start + 11 * 60_000);
+    expect(vi.getTimerCount()).toBe(1);
+
+    await clock.advance(60_000);
+    expect(seen.at(-1)).toBe(start + 12 * 60_000);
+
+    first.unmount();
+    second.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

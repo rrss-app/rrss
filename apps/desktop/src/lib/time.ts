@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { i18n, locale } from "../i18n";
+import { pageShown, subscribePresence } from "./presence";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -69,25 +70,54 @@ export function formatPublishedFull(ms: number | null | undefined): string {
   });
 }
 
-// 共用一个分钟时钟：有订阅者时才计时，保活的列表隔一会儿再看也不会停在旧的相对时间。
+// 共用一个分钟时钟：有订阅者且窗口可见时才计时；隐藏期间停表，回前台立即校准并重开。
 const listeners = new Set<() => void>();
 let now = Date.now();
 let timer: ReturnType<typeof setInterval> | undefined;
+let stopPresence: (() => void) | undefined;
+
+function stopTimer(): void {
+  if (timer === undefined) return;
+  clearInterval(timer);
+  timer = undefined;
+}
+
+function startTimer(): void {
+  if (timer !== undefined || listeners.size === 0 || !pageShown()) return;
+  timer = setInterval(() => {
+    if (!pageShown()) {
+      stopTimer();
+      return;
+    }
+    now = Date.now();
+    for (const notify of [...listeners]) notify();
+  }, MINUTE);
+}
+
+function onPresenceChange(): void {
+  if (!pageShown()) {
+    stopTimer();
+    return;
+  }
+  if (listeners.size === 0) return;
+  now = Date.now();
+  for (const notify of [...listeners]) notify();
+  startTimer();
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (timer === undefined) {
+  if (!stopPresence) stopPresence = subscribePresence(onPresenceChange);
+  if (pageShown() && timer === undefined) {
     now = Date.now();
-    timer = setInterval(() => {
-      now = Date.now();
-      for (const notify of [...listeners]) notify();
-    }, MINUTE);
+    startTimer();
   }
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0 && timer !== undefined) {
-      clearInterval(timer);
-      timer = undefined;
+    if (listeners.size === 0) {
+      stopTimer();
+      stopPresence?.();
+      stopPresence = undefined;
     }
   };
 }

@@ -16,6 +16,15 @@ const MAX_KEY_POINTS: usize = 3;
 const MAX_FACTS: usize = 5;
 
 pub async fn run_focus_summaries(db_path: &Path, client: &reqwest::Client) -> Result<()> {
+    run_focus_summaries_checked(db_path, client)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn run_focus_summaries_checked(
+    db_path: &Path,
+    client: &reqwest::Client,
+) -> Result<bool> {
     let path = db_path.to_path_buf();
     let capacity = crate::scheduler::model_capacity::Capacity::for_database(db_path);
     let batch = capacity.object("focus-summaries".into());
@@ -51,9 +60,10 @@ pub async fn run_focus_summaries(db_path: &Path, client: &reqwest::Client) -> Re
         .summaries
         .send_replace(Some(jobs.iter().map(|job| job.id).collect()));
     if jobs.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let mut failed = None;
+    let mut changed = false;
     for job in jobs {
         let result = summarize_job(db_path, client, TASK_FOCUS_SUMMARY, &job, true, false).await;
         capacity.summaries.send_modify(|pending| {
@@ -62,11 +72,16 @@ pub async fn run_focus_summaries(db_path: &Path, client: &reqwest::Client) -> Re
             }
         });
         match result {
-            Ok(_) => capacity
-                .retries
-                .lock()
-                .unwrap()
-                .success(super::retry::Kind::Summary, job.id),
+            Ok(summary) => {
+                if !summary.is_empty() {
+                    changed = true;
+                }
+                capacity
+                    .retries
+                    .lock()
+                    .unwrap()
+                    .success(super::retry::Kind::Summary, job.id);
+            }
             Err(err) if is_skip(&err) => {
                 tracing::debug!(error = %crate::log::error(err.as_ref()), "skip remaining auto summaries");
                 return Err(err);
@@ -86,7 +101,7 @@ pub async fn run_focus_summaries(db_path: &Path, client: &reqwest::Client) -> Re
             }
         }
     }
-    failed.map_or(Ok(()), Err)
+    failed.map_or(Ok(changed), Err)
 }
 
 pub async fn summarize_article(

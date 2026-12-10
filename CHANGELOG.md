@@ -14,6 +14,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 - The About dialog has an "Open-source licenses" view listing the licenses of RRSS and the third-party software it includes; release builds carry them inside the executable, so the packages gain no extra files.
 - Importing an OPML file starts fetching the new feeds right away instead of waiting for the next scheduled refresh.
+- Hiding RRSS to the system tray now stops audio and video playback (preserving playback position) and closes any open original-page view. When restoring from the tray within an hour, Focus keeps your reading position and shows a top "N new articles" banner if new items arrived; restoring after an hour or longer switches directly to the latest first page.
 
 ### Fixed
 
@@ -21,6 +22,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 - Image captions (`<figcaption>`) are now attached to their images instead of running into the following paragraph or appearing as body text, and `<img alt>` is kept for accessibility and load-failure fallbacks instead of being displayed as a visible caption. Image captions also preserve inline links/formatting, support bilingual display alongside the single image, and are re-rendered automatically for existing feed articles when opened.
 - Reading an article no longer nudges the page slightly downward when a background feed refresh finishes, related reading loads, or you switch back to the window while the top paragraph is mostly scrolled out of view.
 - Automatic list title translation no longer leaves titles in the original language when one part of a batch fails. Titles the service did translate are kept, missing or malformed ones are retried in smaller groups, and titles that still fail are retried a few more times after a short wait. After a pause (daily budget spent or the service refusing requests) the titles on screen are requested again without scrolling away and back.
+- Hiding to the system tray or minimizing now keeps the app genuinely idle in the background: on Windows, WebView2 enters low-memory hidden mode (Efficiency Mode), idle periodic checks stop waking the interface, and hidden windows no longer record false article exposures, run background title translations, or tick minute clocks. Reading sessions finish and flush cleanly when hiding to the tray or quitting, resume on the next real interaction without creating false short-bounce signals, and the window close button no longer stays stuck in its red hover highlight after restoring from the tray.
 
 ### Security
 

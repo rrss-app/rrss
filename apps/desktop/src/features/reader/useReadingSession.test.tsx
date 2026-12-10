@@ -1,15 +1,25 @@
 import { act, StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
-import { trackReadSession } from "../../lib/signals";
+import { runBeforeExit } from "../../lib/beforeExit";
+import { resetPresenceForTest, setWindowPresenceForTest } from "../../lib/presence";
+import { flushSignals, trackReadSession } from "../../lib/signals";
 import { readerView } from "../../test/fixtures/reader";
 import { createReactHarness } from "../../test/react";
 import { createReaderRequestTracker } from "./readerRequests";
 import { inferReadingVia, useReadingSession } from "./useReadingSession";
 import type { ReaderOpenOptions } from "./ReaderHost";
 
-vi.mock("../../lib/api", () => ({ api: { readingSpeeds: vi.fn().mockResolvedValue(null) } }));
-vi.mock("../../lib/signals", () => ({ trackReadSession: vi.fn() }));
+vi.mock("../../lib/api", () => ({
+  api: {
+    readingSpeeds: vi.fn().mockResolvedValue(null),
+    windowExitReady: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+vi.mock("../../lib/signals", () => ({
+  trackReadSession: vi.fn(),
+  flushSignals: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("./readerViewport", () => ({
   observeReaderViewport: (_body: HTMLElement, changed: (value: { visible: number[] }) => void) => {
     changed({ visible: [0] });
@@ -36,13 +46,16 @@ describe("reading session lifecycle and activity", () => {
   let visibility: DocumentVisibilityState;
   beforeEach(() => {
     focused = true; visibility = "visible";
+    resetPresenceForTest();
     vi.mocked(api.readingSpeeds).mockResolvedValue({ chinese_original: null, chinese_translated: null, english_original: null, english_translated: null });
     vi.mocked(trackReadSession).mockClear();
+    vi.mocked(flushSignals).mockClear();
     vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
     vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
   });
   afterEach(async () => {
     harness.cleanup(); await harness.flush();
+    resetPresenceForTest();
     vi.restoreAllMocks();
   });
 
@@ -206,5 +219,112 @@ describe("reading session lifecycle and activity", () => {
     await s.clock.advance(1_000); s.finish();
     expect(records()).toHaveLength(1);
     expect(records()[0].active_ms).toBe(1_000);
+  });
+
+  it("finishes with close and flushes on tray hide, then lazily resumes only on real interaction", async () => {
+    const s = setup();
+    const body = s.mounted.host.firstElementChild!;
+    await s.clock.advance(10_000);
+
+    // Hiding to tray closes and flushes immediately.
+    act(() => setWindowPresenceForTest("tray"));
+    expect(records()).toHaveLength(1);
+    expect(records()[0]).toMatchObject({ article_id: 1, via: "focus", active_ms: 10_000, ended_by: "close" });
+    expect(flushSignals).toHaveBeenCalledTimes(1);
+
+    // Restoring, moving pointer, or selectionchange must NOT open a resumed session.
+    await s.clock.advance(30_000);
+    act(() => setWindowPresenceForTest("shown"));
+    act(() => window.dispatchEvent(new Event("pointermove")));
+    act(() => document.dispatchEvent(new Event("selectionchange")));
+    s.update({ translated: true });
+    await s.clock.advance(10_000);
+    s.finish();
+    expect(records()).toHaveLength(1);
+
+    // A real scroll after a second tray hide + restore opens a resumed session preserving via.
+    s.update({ open: true, ticket: tracker.open(1), openedAt: Date.now(), via: "search" });
+    await s.clock.advance(10_000);
+    act(() => setWindowPresenceForTest("tray"));
+    expect(records()).toHaveLength(2);
+    expect(records()[1]).toMatchObject({ via: "search", ended_by: "close", active_ms: 10_000 });
+
+    await s.clock.advance(5_000);
+    act(() => setWindowPresenceForTest("shown"));
+    const resumedAt = Date.now();
+    act(() => body.dispatchEvent(new Event("scroll")));
+    await s.clock.advance(6_000);
+    s.finish();
+    expect(records()).toHaveLength(3);
+    expect(records()[2]).toMatchObject({ article_id: 1, via: "search", opened_at: resumedAt, active_ms: 6_000, ended_by: "back" });
+  });
+
+  it("discards cross-day short resumed sessions to avoid false Bounce labels, but reports longer ones", async () => {
+    const s = setup();
+    const body = s.mounted.host.firstElementChild!;
+    await s.clock.advance(10_000);
+    act(() => setWindowPresenceForTest("tray"));
+    expect(records()).toHaveLength(1);
+
+    // Next local day: brief 2s scroll then hide to tray -> discarded (< 5_000ms).
+    await s.clock.advance(24 * 60 * 60_000);
+    act(() => setWindowPresenceForTest("shown"));
+    act(() => body.dispatchEvent(new Event("scroll")));
+    await s.clock.advance(2_000);
+    act(() => setWindowPresenceForTest("tray"));
+    expect(records()).toHaveLength(1);
+
+    // Restore again and read 7s -> reported.
+    await s.clock.advance(5_000);
+    act(() => setWindowPresenceForTest("shown"));
+    act(() => window.dispatchEvent(new Event("keydown")));
+    await s.clock.advance(7_000);
+    s.finish();
+    expect(records()).toHaveLength(2);
+    expect(records()[1]).toMatchObject({ active_ms: 7_000, ended_by: "back", via: "focus" });
+  });
+
+  it("allows lazy resume after focus_timeout on real interaction", async () => {
+    const s = setup();
+    const body = s.mounted.host.firstElementChild!;
+    await s.clock.advance(1_000);
+    focus(false);
+    await s.clock.advance(600_000);
+    expect(records()).toHaveLength(1);
+    expect(records()[0]).toMatchObject({ ended_by: "focus_timeout" });
+
+    focus(true);
+    act(() => body.dispatchEvent(new Event("wheel")));
+    await s.clock.advance(6_000);
+    s.finish();
+    expect(records()).toHaveLength(2);
+    expect(records()[1]).toMatchObject({ active_ms: 6_000, ended_by: "back" });
+  });
+
+  it("does not accrue active reading time for playing media while host presence is hidden", async () => {
+    const s = setup();
+    const audio = s.mounted.host.querySelector("audio")!;
+    vi.spyOn(audio, "paused", "get").mockReturnValue(false);
+    act(() => audio.dispatchEvent(new Event("playing")));
+    await s.clock.advance(10_000);
+
+    // Even if focus stays true and visibilityState stays visible (Windows/Wayland), minimized stops active timing.
+    act(() => setWindowPresenceForTest("minimized"));
+    await s.clock.advance(60_000);
+    act(() => audio.dispatchEvent(new Event("timeupdate")));
+    await s.clock.advance(60_000);
+
+    act(() => setWindowPresenceForTest("shown"));
+    s.finish();
+    expect(records()[0]).toMatchObject({ active_ms: 10_000, idle_ms: 120_000 });
+  });
+
+  it("finishes the active session with close during app before-exit", async () => {
+    const s = setup();
+    await s.clock.advance(8_000);
+    await act(async () => { await runBeforeExit(); });
+    expect(records()).toHaveLength(1);
+    expect(records()[0]).toMatchObject({ article_id: 1, active_ms: 8_000, ended_by: "close" });
+    expect(flushSignals).toHaveBeenCalled();
   });
 });

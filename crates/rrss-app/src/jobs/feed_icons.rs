@@ -6,20 +6,24 @@ use rrss_core::feed_icon;
 use rrss_core::network::Redacted;
 use std::{path::Path, time::Duration};
 
-pub async fn run(db_path: &Path, client: &reqwest::Client) {
-    let result = run_inner(db_path, client).await;
-    if let Err(err) = result {
-        tracing::warn!(error = %err, "feed icon job failed");
+pub async fn run(db_path: &Path, client: &reqwest::Client) -> bool {
+    match run_inner(db_path, client).await {
+        Ok(changed) => changed,
+        Err(err) => {
+            tracing::warn!(error = %err, "feed icon job failed");
+            false
+        }
     }
 }
 
-async fn run_inner(db_path: &Path, client: &reqwest::Client) -> Result<()> {
+async fn run_inner(db_path: &Path, client: &reqwest::Client) -> Result<bool> {
     let rows = spawn_db(db_path.to_path_buf(), |conn| {
         if !feed_icon::enabled(conn)? { return Ok(Vec::new()); }
         let mut stmt = conn.prepare("SELECT id, COALESCE(NULLIF(site_url, ''), url), NULLIF(site_url, '') IS NOT NULL FROM feeds WHERE icon_checked_at IS NULL OR icon_checked_at <= ?1")?;
         let rows = stmt.query_map([rrss_core::feeds::now_ms() - feed_icon::RETRY_MS], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }).await?;
+    let mut stored = false;
     for (id, home, has_site) in rows {
         let claimed = spawn_db(db_path.to_path_buf(), move |conn| {
             let now = rrss_core::feeds::now_ms();
@@ -37,11 +41,12 @@ async fn run_inner(db_path: &Path, client: &reqwest::Client) -> Result<()> {
                 .map(|url| url.to_string())
                 .unwrap_or(home)
         };
-        if let Err(err) = fetch(db_path, client, id, &home).await {
-            tracing::debug!(feed_id = id, error = %err, "feed icon unavailable");
+        match fetch(db_path, client, id, &home).await {
+            Ok(()) => stored = true,
+            Err(err) => tracing::debug!(feed_id = id, error = %err, "feed icon unavailable"),
         }
     }
-    Ok(())
+    Ok(stored)
 }
 
 async fn read(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>> {
