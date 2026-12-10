@@ -61,14 +61,14 @@ export function ClusterHead({ row, open, sources, onExpand, onSummarize }: {
   const toggle = () => onExpand(open ? null : row.cluster_id);
   const others = Math.max(0, row.cluster_size - 1);
   const shown = sources.length > 1 ? sources : [];
+  const note = t("clusterHead.note", { size: row.cluster_size, sources: shown.length ? t("clusterHead.noteSources", { count: shown.length }) : "", span: row.cluster_span ? ` · ${row.cluster_span}` : "" });
   return (
     <div className="cluster-head" onClick={toggle}>
       <Icon name="layers" size={14} />
       <span className="cluster-label">
         {row.cluster_label ? <b title={row.cluster_label}>{row.cluster_label}</b> : null}
-        <span className="cluster-note">
-          {t("clusterHead.note", { size: row.cluster_size, sources: shown.length ? t("clusterHead.noteSources", { count: shown.length }) : "", span: row.cluster_span ? ` · ${row.cluster_span}` : "" })}
-        </span>
+        {/* 一行放不下时先省略这段说明，悬停看全文。 */}
+        <span className="cluster-note" title={note}>{note}</span>
       </span>
       {row.cluster_fresh ? <span className="cluster-fresh" title={t("clusterHead.freshTitle")}>{t("clusterHead.fresh", { count: row.cluster_fresh })}</span> : null}
       {shown.length ? <span className="cluster-stack" aria-hidden="true">

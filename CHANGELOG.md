@@ -19,6 +19,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ### Fixed
 
+- In the English interface, the focus toolbar no longer wraps onto a second row at the default window size: the Search, Refresh and Mark all as read buttons collapse to icons whenever their labels don't fit, in any language, instead of only below a fixed window width. The rule composer, vector dimension picker and Pi path field no longer cut off their English text, and the rule composer's submit button now reads "Add rule".
 - On Linux systems without a Chinese font (such as minimal installs), the interface no longer shows empty boxes in place of Chinese text: RRSS now bundles a sans-serif font for common Simplified Chinese characters, used only when none of the usual Chinese interface fonts (Microsoft YaHei, Noto Sans CJK, Source Han Sans) is installed.
 - Image captions (`<figcaption>`) are now attached to their images instead of running into the following paragraph or appearing as body text, and `<img alt>` is kept for accessibility and load-failure fallbacks instead of being displayed as a visible caption. Image captions also preserve inline links/formatting, support bilingual display alongside the single image, and are re-rendered automatically for existing feed articles when opened.
 - Reading an article no longer nudges the page slightly downward when a background feed refresh finishes, related reading loads, or you switch back to the window while the top paragraph is mostly scrolled out of view.

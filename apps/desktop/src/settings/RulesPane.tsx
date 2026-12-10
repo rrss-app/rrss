@@ -70,9 +70,12 @@ export function RulesPane({ onChanged, onEditStateChange, onAsk, onOpenArticle }
             <span>{ruleVerb(spec.dimension)}</span>
             <input ref={patternRef} className="rule-pattern" aria-label={t("rules.composer.pattern")} value={spec.pattern} placeholder={t("rules.composer.patternPlaceholder")}
               onChange={(e) => setSpec((s) => ({ ...s, pattern: e.target.value }))} />
-            <ChipBar className="segmented" value={spec.polarity} options={POLARITY.map((id) => ({ id, label: t(`rules.polarity.${id}`) }))} onChange={(polarity) => setSpec((s) => ({ ...s, polarity }))} />
-            <Stepper label={t("rules.composer.weight")} min={1} value={String(spec.weight)} onChange={(weight) => setSpec((s) => ({ ...s, weight: Number(weight) || 0 }))} />
-            <span>{t("rules.composer.points")}</span>
+            {/* 「加 / 减 多少分」不拆开：译文长、一行放不下时整段换到下一行。 */}
+            <span className="rule-weight">
+              <ChipBar className="segmented" value={spec.polarity} options={POLARITY.map((id) => ({ id, label: t(`rules.polarity.${id}`) }))} onChange={(polarity) => setSpec((s) => ({ ...s, polarity }))} />
+              <Stepper label={t("rules.composer.weight")} min={1} value={String(spec.weight)} onChange={(weight) => setSpec((s) => ({ ...s, weight: Number(weight) || 0 }))} />
+              <span>{t("rules.composer.points")}</span>
+            </span>
             <button type="button" className="btn primary" onClick={save}>{editId ? t("rules.composer.saveEdit") : t("rules.composer.add")}</button>
           </div>
           <details className="settings-more" open={editId > 0 || undefined}>

@@ -408,8 +408,10 @@ export function readmeDemo(language: DemoLanguage): ReadmeDemo {
   };
 
   // ── 订阅 ──
+  const fetchedAt = ago(12);
   const feed = (id: number, title: string, folder_id: number, url: string, extra: Partial<FeedView> = {}): FeedView => ({
-    id, title, url, folder_id, icon_href: "", error: null, noisy: false, retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null,
+    // 演示的是用了一阵的状态：订阅都抓过，不出首次抓取的横幅。
+    id, title, url, folder_id, icon_href: "", error: null, noisy: false, retention_days: null, interval_minutes: null, last_fetched_at: fetchedAt, next_fetch_at: null, limited_until: null,
     health: null, position: id, empty: false, ...extra,
   });
   const fn = c.feeds;
@@ -638,6 +640,8 @@ export function readmeDemo(language: DemoLanguage): ReadmeDemo {
 
   const host: MockHostOptions = {
     systemLanguage: language,
+    // 焦点的第一次提示已经看过。
+    settingValues: { focus_first_tip: "0" },
     focus: { ...MOCK_FOCUS, digest_banner: "daily", digest_lede: c.lede, articles: focusArticles, has_more: false },
     feeds, threads, messages, digests: [digest, previousDigest],
     reader, readers, clusterArticles: { 900: [smartHomeOld, smartHomeRep, smartHomeNew] }, clusterSummaries: { 900: smartHomeSummary },

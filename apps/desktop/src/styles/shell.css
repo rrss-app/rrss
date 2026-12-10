@@ -199,6 +199,9 @@
 }
 .toolbar-group { display: flex; align-items: center; gap: 2px; }
 .toolbar-actions { display: flex; align-items: center; gap: 2px; }
+/* 一行放不下时工具按钮先收成图标（useToolbarFit 按实测宽度设 data-compact），文字仍在 aria-label 与 title 里。 */
+.toolbar[data-compact] .tab.tool { padding: 6px 8px; }
+.toolbar[data-compact] .tab.tool .tool-label { display: none; }
 /* 源筛选：选了某个源时触发器着强调色。 */
 .toolbar .status {
   margin-left: auto;

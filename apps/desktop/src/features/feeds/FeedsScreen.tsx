@@ -7,6 +7,7 @@ import { feedKeys, feedQueryOptions } from "../../lib/feedQuery";
 import { formatError } from "../../lib/errors";
 import { formatDay, formatPublished, formatPublishedFull, useMinuteClock } from "../../lib/time";
 import { useRetainedScroll } from "../../lib/useRetainedScroll";
+import { useToolbarFit } from "../../lib/useToolbarFit";
 import { useTranslation } from "../../i18n";
 import { useViewEnter } from "../../lib/motion";
 import { useExposureTracker, type ExposureObserver } from "../../lib/useExposureTracker";
@@ -72,6 +73,8 @@ export const FeedsScreen = memo(function FeedsScreen({ session, active, onOpen, 
   const root = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  useToolbarFit(toolbar);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -178,7 +181,7 @@ export const FeedsScreen = memo(function FeedsScreen({ session, active, onOpen, 
   return <div className="main-view feeds-view" ref={root} hidden={!active} inert={!active}>
     {hiddenOpen ? <HiddenListDialog scope={{ scope: state.scope, listScope: state.listScope, label: title.name }} onClose={() => setHiddenOpen(false)}
       onOpenArticle={(id) => { setHiddenOpen(false); onOpen(id); }} onChanged={() => void session.refresh()} /> : null}
-    <div className="toolbar" data-tauri-drag-region="deep">
+    <div className="toolbar" ref={toolbar} data-tauri-drag-region="deep">
       <Segmented className="toolbar-group segmented" role="group" aria-label={t("screen.scopeLabel")}>
         {LIST_SCOPES.map((id) => <button key={id} type="button" className="tab" data-on={state.listScope === id ? "1" : "0"}
           onClick={() => { if (id !== state.listScope) void session.setListScope(id); }}>{t(`screen.scope.${id}`)}</button>)}

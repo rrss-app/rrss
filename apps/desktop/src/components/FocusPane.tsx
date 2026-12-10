@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRetainedScroll } from "../lib/useRetainedScroll";
+import { useToolbarFit } from "../lib/useToolbarFit";
 import { reducedMotion, useViewEnter } from "../lib/motion";
 import { formatMastheadDate, useMinuteClock } from "../lib/time";
 import { rankingNoteText } from "../lib/focusUtils";
@@ -292,6 +293,8 @@ export function FocusPane({
   const parent = scrollRootRef ?? localParent;
   const head = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  useToolbarFit(toolbar);
   // 头版页眉和导语栏随列表一起滚走；虚拟列表要扣掉它们在滚动区里占的高度。
   const [scrollMargin, setScrollMargin] = useState(0);
   const [initialListHeight, setInitialListHeight] = useState(0);
@@ -439,7 +442,7 @@ export function FocusPane({
   return (
     <div className="focus" ref={root} hidden={!visible} inert={!visible}>
       {/* 空库时顶栏只留拖动区与窗口三键的位置，筛选与操作按钮不显示。 */}
-      <div className="toolbar" data-tauri-drag-region="deep">{welcome ? null : <>
+      <div className="toolbar" ref={toolbar} data-tauri-drag-region="deep">{welcome ? null : <>
         <Segmented className="toolbar-group segmented" role="group" aria-label={t("pane.filterLabel")}>
           {FILTERS.map((f) => (
             <button key={f.id} type="button" className="tab" title={t(`pane.filter.${f.id}`)} data-on={page?.filter === f.id ? "1" : "0"} onClick={() => onFilter(f.id)}>

@@ -40,7 +40,7 @@
       "piPath": {
         "label": "Pi executable path",
         "hint": "Leave blank to use the version RRSS downloaded, falling back to one installed on the system.",
-        "placeholder": "Leave blank to use the downloaded version",
+        "placeholder": "Use downloaded version",
         "saveLabel": "Pi path"
       },
       "settingsOverrideLabel": "Pi settings override",

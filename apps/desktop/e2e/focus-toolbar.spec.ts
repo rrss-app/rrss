@@ -120,3 +120,25 @@ test("fitted model defaults off, persists both toggles and reloads the focus lis
     await expect(rows.first()).toHaveAttribute("aria-label", title);
   }
 });
+
+test("tool labels collapse to icons only while the toolbar would otherwise wrap, and come back when it widens", async ({ page }) => {
+  // 英文在默认窗口宽度下放不下标签；按实测宽度收起，不按固定断点。
+  await installMockHost(page, { systemLanguage: "en" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByRole("article").first()).toBeVisible();
+  const toolbar = page.locator(".focus > .toolbar");
+  const labels = toolbar.locator(".tool-label");
+  // 竖向区间与上一项重叠就算同一行。
+  const rows = () => toolbar.evaluate((bar) => [...bar.children].map((el) => el.getBoundingClientRect()).filter((box) => box.height)
+    .reduce((acc, box) => box.top >= acc.bottom - 1 ? { rows: acc.rows + 1, bottom: box.bottom } : { ...acc, bottom: Math.max(acc.bottom, box.bottom) }, { rows: 0, bottom: -Infinity }).rows);
+
+  await expect(labels.first()).toBeHidden();
+  expect(await rows()).toBe(1);
+  await page.setViewportSize({ width: 1800, height: 800 });
+  await expect(labels.first()).toBeVisible();
+  expect(await rows()).toBe(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(labels.first()).toBeHidden();
+  expect(await rows()).toBe(1);
+});

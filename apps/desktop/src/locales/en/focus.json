@@ -134,8 +134,8 @@
     "ariaOpen": "{{label}} · {{size}} articles · Collapse",
     "ariaClosed": "{{label}} · {{size}} articles · Expand",
     "collapse": "Collapse",
-    "expand_one": "Show 1 more article",
-    "expand_other": "Show {{count}} more articles"
+    "expand_one": "Show 1 more",
+    "expand_other": "Show {{count}} more"
   },
   "clusterMember": {
     "representative": "Representative"

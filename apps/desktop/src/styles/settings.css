@@ -89,7 +89,7 @@
 .settings-option > input:not([type="time"]) { flex: none; width: 12em; max-width: 100%; }
 /* 直接放在行右侧的选择框。width:100% 会占满整行，把左侧说明挤成一字一行。 */
 .settings-option > .menu-select { flex: none; width: 11em; max-width: 100%; }
-.settings-option > .vector-dims-select { width: 18em; }
+.settings-option > .vector-dims-select { width: auto; min-width: 18em; }
 .settings-option:first-child { padding-top: 0; }
 .settings-option:last-child { padding-bottom: 0; }
 .settings-panel-content .segmented { flex-wrap: wrap; max-width: 100%; }
@@ -897,8 +897,11 @@ details.manage-section > summary { cursor: pointer; font-weight: 500; }
 .settings-panel-content .settings-number input { width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
 .rule-composer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; background: var(--surface-sunken); border: 1px solid var(--settings-hair); border-radius: var(--radius); }
 .rule-composer > .menu-select { width: 112px; }
-.rule-composer > .rule-pattern { flex: 1 1 96px; width: 96px; }
+.rule-composer > .rule-pattern { flex: 1 1 10em; width: 10em; min-width: 0; }
 .rule-composer .settings-stepper input { width: 36px; }
+.rule-composer > .rule-weight { display: inline-flex; align-items: center; gap: 8px; }
+/* 换行后「添加」靠右，像表单的提交键；同一行时输入框占满余量，这条不起作用。 */
+.rule-composer > .btn.primary { margin-left: auto; }
 .settings-more, .rule-filter { color: var(--text-muted); font-size: 12px; margin-top: 8px; }
 .settings-more > summary, .rule-filter > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 8px; }
 /* 与折叠组同一种展开标记，不用浏览器默认三角。 */

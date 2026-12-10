@@ -1,8 +1,6 @@
 /* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
   .toolbar { padding: 8px max(12px, calc(var(--window-controls-w) + 8px)) 8px 12px; gap: 6px 8px; }
-  .tab.tool { padding: 6px 8px; }
-  .tab.tool .tool-label { display: none; }
   .toolbar-select-wrap { max-width: 150px; }
   /* 分段控件可以收缩：译文较长时选项省略而不是伸到窗口三键下面（选项带 title）。 */
   .toolbar > .segmented { min-width: 0; max-width: 100%; }
