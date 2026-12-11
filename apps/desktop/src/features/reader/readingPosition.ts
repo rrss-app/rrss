@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { READER_BLOCKS, SEARCH_HIT } from "../../components/ReaderOverlay";
+import { READER_BLOCKS, SEARCH_HIT } from "./readerDom";
 
 export type ReaderPosition = { block: string | null; offset: number; height?: number };
 /** `persist`：文内搜索开启时持续高亮；否则短暂闪一下。 */

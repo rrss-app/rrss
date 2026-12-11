@@ -1,7 +1,9 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MediaRef, ReaderView } from "../../lib/api";
-import { ReaderOverlay } from "../../components/ReaderOverlay";
+import { ReaderOverlay } from "./ReaderOverlay";
+import { createReaderUnits } from "./readerUnits";
 import { useReadingPosition, type ReaderAnchor, type ReaderPosition } from "./readingPosition";
 import { createReactHarness } from "../../test/react";
 import { blockAt, layoutReader, offsetOf, paragraphs, readerFrames, readerLayout, scrollFor, userScroll } from "../../test/fixtures/readerLayout";
@@ -12,11 +14,17 @@ beforeEach(() => { readerLayout(); frames = readerFrames(); });
 afterEach(() => { harness.cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type Mode = "original" | "bilingual" | "translated";
-const props = {
-  dismissible: true, summarizing: false, translating: false, mediaLoading: false,
-  onClose: () => {}, onCiteArticle: () => {}, onCiteSelection: () => {}, onSummarize: () => {}, onTranslate: () => {},
-  onTranslateMode: () => {}, onRate: () => {},
-};
+/** 阅读区只需要已接上的阅读器单元；这里没有打开的会话，各回调都不会被调用。 */
+function readerUnits() {
+  const units = createReaderUnits(new QueryClient());
+  const noop = () => {};
+  units.connect({
+    open: true, nav: { articles: [], hasMore: false, loadMore: async () => {} },
+    onRequestOpen: noop, onClose: noop, onReadChange: noop, onToggleStar: async () => false, onRate: noop, onCite: noop, notify: noop,
+    finishReading: noop, detachTranslation: noop, translate: noop, cycleMode: noop,
+  });
+  return units;
+}
 type Screen = { article: ReaderView; mode: Mode; anchor?: ReaderAnchor; status?: boolean };
 
 /** 只有这里认识阅读位置的接线；各场景只读写正文与滚动位置。 */
@@ -24,12 +32,13 @@ function mountReader(article: ReaderView, open: { initial?: ReaderPosition; rest
   let set: (patch: Partial<Screen>) => void = () => {};
   const key = `${article.id}/${article.source_hash}`;
   const positions = new Map(open.initial ? [[key, open.initial]] : []);
+  const units = readerUnits();
   function View() {
     const [state, setState] = useState<Screen>({ article, mode: open.mode ?? "original", anchor: open.anchor });
     set = patch => act(() => setState(cur => ({ ...cur, ...patch })));
     const position = useReadingPosition(`${state.article.id}/${state.article.source_hash}`, state.anchor, !!open.restore, positions);
-    return <ReaderOverlay {...props} reader={state.article} translateMode={state.mode} onBody={position.onBody}
-      translationStatus={state.status ? <div className="reader-translation-status" /> : undefined} />;
+    return <ReaderOverlay units={units} dismissible reader={state.article} onBody={position.onBody}
+      translation={{ mode: state.mode, busy: false, translate: () => {}, status: state.status ? <div className="reader-translation-status" /> : undefined }} />;
   }
   const mounted = harness.mount(<View />);
   frames.frame();

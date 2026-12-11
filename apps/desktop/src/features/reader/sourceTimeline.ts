@@ -1,16 +1,17 @@
-import { useInfiniteQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api, type ArticleView, type FeedsCursor, type FeedsPage } from "../../lib/api";
 
 type SourcePages = InfiniteData<FeedsPage, FeedsCursor | null>;
 
 const sourceKey = (feedId: number, scope: string) => ["reader-source", feedId, scope] as const;
+export type SourceTimelineKey = ReturnType<typeof sourceKey>;
 
 /**
  * 篇目抽屉来源视图的数据：该订阅源的时间线，沿用 `feeds_page` 游标分页。
  * 筛选只属于来源视图，不碰列表视图与焦点的筛选。
  */
-export function useSourceTimeline(feedId: number, scope: string, enabled: boolean) {
-  return useInfiniteQuery({
+export function sourceTimelineOptions(feedId: number, scope: string, enabled: boolean) {
+  return infiniteQueryOptions<FeedsPage, Error, SourcePages, SourceTimelineKey, FeedsCursor | null>({
     queryKey: sourceKey(feedId, scope),
     queryFn: async ({ pageParam }): Promise<FeedsPage> => {
       const target = `feed:${feedId}`;

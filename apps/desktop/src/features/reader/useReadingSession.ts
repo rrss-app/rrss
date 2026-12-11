@@ -5,7 +5,7 @@ import { registerBeforeExit } from "../../lib/beforeExit";
 import { parseDocument } from "../../lib/blockIr";
 import { pageShown, subscribePresence, windowPresence } from "../../lib/presence";
 import { flushSignals, trackReadSession } from "../../lib/signals";
-import type { ReaderOpenOptions } from "./ReaderHost";
+import type { ReaderOpenOptions } from "./readerNavigation";
 import type { ReaderTicket } from "./readerRequests";
 import { createReadingSession, readingBlocks, type ReadingSessionSeed } from "./readingSession";
 import { observeReaderViewport } from "./readerViewport";

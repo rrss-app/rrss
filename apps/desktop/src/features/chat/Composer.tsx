@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import type { CitationView } from "../../lib/api";
 import { CitationChip } from "../../components/CitationChip";
 import { Icon } from "../../components/Icon";
-import { ReaderTooltip } from "../../components/ReaderTool";
+import { Tooltip } from "../../components/Tooltip";
 import { useTranslation } from "../../i18n";
 import type { DraftStore } from "./draftStore";
 import { useDraftSubmission } from "./useDraftSubmission";
@@ -125,17 +125,17 @@ export function Composer(props: ComposerProps) {
               <span className="composer-dock-key" aria-hidden="true"><kbd>/</kbd></span>
             </> : null}
             <span className={collapsible ? "composer-grow" : "composer-send-slot"} inert={collapsible && !expanded}>{generating ? (
-              <ReaderTooltip label={t("composer.stop")} placement="top">
+              <Tooltip label={t("composer.stop")} placement="top">
                 <button type="button" className="composer-send" aria-label={t("composer.stop")} data-swap={swapped ? "" : undefined} onClick={props.onStop}><Icon name="stop" size={16} /></button>
-              </ReaderTooltip>
+              </Tooltip>
             ) : (
-              <ReaderTooltip label={t("composer.sendHint")} shortcut={t("composer.newlineHint")} placement="top">
+              <Tooltip label={t("composer.sendHint")} shortcut={t("composer.newlineHint")} placement="top">
                 {/* 对话里草稿为空时是幽灵键，有可发送内容才变实底。 */}
                 <button type="button" className="composer-send" aria-label={t("composer.send")} aria-busy={sending || pending} disabled={!expanded || !canSend} data-swap={swapped ? "" : undefined}
                   data-ghost={!collapsible && !canSend ? "" : undefined} onClick={() => void send()}>
                   <Icon name={collapsible ? "send" : "enter"} size={16} />
                 </button>
-              </ReaderTooltip>
+              </Tooltip>
             )}</span>
           </div>
           {/* 模型行常驻输入卡正下方：不随聚焦、草稿、生成出现或消失，输入卡长高时它不动。 */}

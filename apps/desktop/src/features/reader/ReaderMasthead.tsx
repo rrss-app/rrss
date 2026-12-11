@@ -1,12 +1,12 @@
 import { useMemo } from "react";
-import type { ArticleView, ReaderView } from "../lib/api";
-import { openOriginal } from "../lib/signals";
-import { useTranslation } from "../i18n";
-import { readingMinutes } from "../lib/readingTime";
-import { SourceAvatar } from "./ArticleCard";
-import { RelativeTime } from "./RelativeTime";
-import { Icon } from "./Icon";
-import { punctuate } from "./punctuate";
+import type { ArticleView, ReaderView } from "../../lib/api";
+import { openOriginal } from "../../lib/signals";
+import { useTranslation } from "../../i18n";
+import { readingMinutes } from "../../lib/readingTime";
+import { SourceAvatar } from "../../components/ArticleCard";
+import { RelativeTime } from "../../components/RelativeTime";
+import { Icon } from "../../components/Icon";
+import { punctuate } from "../../components/punctuate";
 
 export function ReaderMasthead({ reader, article, title, originalTitle, titleTranslation, web = false, onSource, sourceOpen }: { reader: ReaderView; article?: ArticleView; title: string; originalTitle?: string; /** 原文视图下显示的标题译文（标题自动翻译）。 */ titleTranslation?: string; web?: boolean; onSource?: () => void; sourceOpen?: boolean }) {
   const { t } = useTranslation("reader");

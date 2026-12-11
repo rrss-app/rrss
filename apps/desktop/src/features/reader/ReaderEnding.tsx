@@ -1,9 +1,9 @@
-import { useTranslation } from "../i18n";
-import type { ArticleView, ReaderView, RelatedArticleView } from "../lib/api";
-import { Icon } from "./Icon";
-import { punctuate } from "./punctuate";
-import { RelativeTime } from "./RelativeTime";
-import { ThumbIcon } from "./ThumbIcon";
+import { useTranslation } from "../../i18n";
+import type { ArticleView, ReaderView, RelatedArticleView } from "../../lib/api";
+import { Icon } from "../../components/Icon";
+import { punctuate } from "../../components/punctuate";
+import { RelativeTime } from "../../components/RelativeTime";
+import { ThumbIcon } from "../../components/ThumbIcon";
 
 export type NextArticle = Pick<ArticleView, "title" | "feed_title"> & { published_at?: number | null };
 

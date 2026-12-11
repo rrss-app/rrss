@@ -1,9 +1,9 @@
-import { useTranslation } from "../i18n";
-import type { ReaderView } from "../lib/api";
-import { openOriginal } from "../lib/signals";
-import { FloatingMenu, type MenuAnchor } from "./FloatingMenu";
-import { Icon } from "./Icon";
-import { Segmented } from "./Segmented";
+import { useTranslation } from "../../i18n";
+import type { ReaderView } from "../../lib/api";
+import { openOriginal } from "../../lib/signals";
+import { FloatingMenu, type MenuAnchor } from "../../components/FloatingMenu";
+import { Icon } from "../../components/Icon";
+import { Segmented } from "../../components/Segmented";
 
 type Mode = "original" | "bilingual" | "translated";
 export const READER_MODES: { id: Mode }[] = [{ id: "original" }, { id: "bilingual" }, { id: "translated" }];

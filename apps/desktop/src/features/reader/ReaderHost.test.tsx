@@ -73,6 +73,8 @@ describe("ReaderHost standalone", () => {
       onCite: vi.fn(),
       onContinueAsking: vi.fn(),
       onExit: vi.fn(),
+      onClosed: vi.fn(),
+      onReading: vi.fn(),
       notify: vi.fn(),
     };
     const onShowFeed = vi.fn();
@@ -513,8 +515,11 @@ describe("ReaderHost standalone", () => {
     key("j");
     await harness.flush();
     expect(host.querySelector(".reader-title")?.textContent).toBe("乙文");
-    expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_B);
     expect(host.querySelector('.reader-view-rail')).toBeNull();
+    // 根壳关闭时把列表定位交还给它：J 之后是乙文。
+    act(() => calls.onClose());
+    expect(calls.onClosed).toHaveBeenLastCalledWith({ returnArticleId: ARTICLE_B, dismissedIds: [] });
+    await open(ref, ARTICLE_B);
     key("k");
     await harness.flush();
     expect(host.querySelector(".reader-title")?.textContent).toBe("甲文");
@@ -554,7 +559,7 @@ describe("ReaderHost standalone", () => {
     const { ref, calls, host } = setup();
     await act(async () => { await ref.current!.openArticle(ARTICLE_A, { citationSource: { kind: "thread", threadId: 9, title: "原会话" } }); });
     await harness.flush();
-    expect(ref.current!.getSourceArticle()).toEqual({ id: ARTICLE_A, title: "甲文" });
+    expect(calls.onReading).toHaveBeenLastCalledWith(ARTICLE_A);
     key("q");
     expect(calls.onContinueAsking).toHaveBeenCalledOnce();
     // 同篇重新打开不等于换篇；关闭句柄用于根壳 Esc / Backspace。
@@ -569,7 +574,7 @@ describe("ReaderHost standalone", () => {
     expect(host.querySelector(".reader-title")?.textContent).toBe("甲文");
     act(() => ref.current!.close());
     expect(calls.onExit).toHaveBeenLastCalledWith({ to: "main" });
-    expect(ref.current!.getSourceArticle()).toBeNull();
+    expect(calls.onReading).toHaveBeenLastCalledWith(null);
   });
 
   it("resumes a citation detour with its original parent instead of the citation target", async () => {
@@ -584,15 +589,15 @@ describe("ReaderHost standalone", () => {
     act(() => ref.current!.close());
     await harness.flush();
     await act(async () => { await point.resume({ kind: "thread", threadId: 9, title: "Citation conversation" }); });
-    expect(ref.current!.getSourceArticle()?.id).toBe(ARTICLE_B);
+    expect(calls.onReading).toHaveBeenLastCalledWith(ARTICLE_B);
     key("q");
     expect(calls.onContinueAsking).toHaveBeenCalledOnce();
     act(() => ref.current!.close());
-    expect(ref.current!.getSourceArticle()?.id).toBe(ARTICLE_A);
-    expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_A);
+    expect(calls.onReading).toHaveBeenLastCalledWith(ARTICLE_A);
     act(() => ref.current!.close());
     await harness.flush();
-    expect(ref.current!.getSourceArticle()).toBeNull();
+    expect(calls.onReading).toHaveBeenLastCalledWith(null);
+    expect(calls.onClosed).toHaveBeenLastCalledWith({ returnArticleId: ARTICLE_A, dismissedIds: [] });
     expect(calls.onExit).not.toHaveBeenCalledWith(expect.objectContaining({ to: "thread" }));
   });
 
@@ -609,13 +614,13 @@ describe("ReaderHost standalone", () => {
     act(() => calls.onClose());
     await harness.flush();
     await act(async () => { await point.resume({ kind: "thread", threadId: 9, title: "Citation conversation" }); });
-    expect(ref.current!.getSourceArticle()?.id).toBe(3);
+    expect(calls.onReading).toHaveBeenLastCalledWith(3);
     act(() => ref.current!.close());
-    expect(ref.current!.getSourceArticle()?.id).toBe(ARTICLE_B);
-    expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_B);
+    expect(calls.onReading).toHaveBeenLastCalledWith(ARTICLE_B);
     act(() => ref.current!.close());
     await harness.flush();
-    expect(ref.current!.getSourceArticle()).toBeNull();
+    expect(calls.onReading).toHaveBeenLastCalledWith(null);
+    expect(calls.onClosed).toHaveBeenLastCalledWith({ returnArticleId: ARTICLE_B, dismissedIds: [] });
     expect(calls.onExit).not.toHaveBeenCalledWith(expect.objectContaining({ to: "thread" }));
   });
 
@@ -623,7 +628,7 @@ describe("ReaderHost standalone", () => {
     box.stub!.handle("openArticle", id => readerView(id));
     box.stub!.handle("openWebLink", () => ({ article_id: ARTICLE_B, temporary: true,
       actual_host: "return.example", actual_url: "https://return.example/story", layer: "General" as const, text_chars: 100, image_count: 0 }));
-    const { ref } = setup();
+    const { ref, calls } = setup();
     await open(ref, ARTICLE_A);
     await act(async () => { await ref.current!.openWebLink("https://return.example/story"); });
     const point = ref.current!.captureReturn()!;
@@ -640,7 +645,7 @@ describe("ReaderHost standalone", () => {
       else pending.resolve(readerView(ARTICLE_A));
       await restoring;
     });
-    expect(ref.current!.getSourceArticle()?.id).toBe(3);
+    expect(calls.onReading).toHaveBeenLastCalledWith(3);
     act(() => { expect(ref.current!.back()).toBe(false); });
   });
 
@@ -819,10 +824,10 @@ describe("ReaderHost standalone", () => {
       await act(async () => { await ref.current!.openWebLink("https://web.example/story"); });
       expect(title(host)).toBe("Article 10");
       await act(async () => { await ref.current!.openArticle(ARTICLE_B, { returnToList: true }); });
-      expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_B);
       act(() => ref.current!.close());
       expect(calls.onClose).toHaveBeenCalledOnce();
       expect(calls.onExit).toHaveBeenCalledExactlyOnceWith({ to: "main" });
+      expect(calls.onClosed).toHaveBeenCalledExactlyOnceWith({ returnArticleId: ARTICLE_B, dismissedIds: [] });
     });
 
     it("a search entry pages through its results and closes back to the search at the article being read", async () => {
@@ -831,22 +836,28 @@ describe("ReaderHost standalone", () => {
       await act(async () => { await ref.current!.openArticle(ARTICLE_A, { skipNav: true, search: { query: "q", results: [ARTICLE_A, ARTICLE_B], bodyMatch: false } }); });
       key("j"); await harness.flush();
       expect(title(host)).toBe("Article 2");
-      expect(ref.current!.getReturnArticleId()).toBeNull();
       act(() => ref.current!.close());
       expect(calls.onExit).toHaveBeenCalledExactlyOnceWith({ to: "search", articleId: ARTICLE_B });
       expect(calls.onClose).toHaveBeenCalledOnce();
+      expect(calls.onClosed).toHaveBeenCalledExactlyOnceWith({ returnArticleId: null, dismissedIds: [] });
     });
 
     it("related reading detours once from the end and returns to the article it left", async () => {
       box.stub!.handle("relatedArticles", id => id === ARTICLE_A ? [relatedItem(3)] : []);
-      const { ref, host } = setup();
-      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
-      await settle();
-      await act(async () => host.querySelector<HTMLButtonElement>(".reader-related-row")!.click());
-      await harness.flush();
-      expect(title(host)).toBe("Article 3");
-      expect(host.querySelector(".reader-related-row")).toBeNull();
-      expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_A);
+      const { ref, host, calls } = setup();
+      const detour = async () => {
+        await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+        await settle();
+        await act(async () => host.querySelector<HTMLButtonElement>(".reader-related-row")!.click());
+        await harness.flush();
+        expect(title(host)).toBe("Article 3");
+        expect(host.querySelector(".reader-related-row")).toBeNull();
+      };
+      // 岔路里由根壳关闭：列表仍定位到岔开之前的那篇。
+      await detour();
+      act(() => calls.onClose());
+      expect(calls.onClosed).toHaveBeenLastCalledWith({ returnArticleId: ARTICLE_A, dismissedIds: [] });
+      await detour();
       act(() => { expect(ref.current!.back()).toBe(true); });
       expect(title(host)).toBe("Article 1");
       act(() => { expect(ref.current!.back()).toBe(false); });
@@ -854,16 +865,22 @@ describe("ReaderHost standalone", () => {
 
     it("the source view detours once, moves inside the detour without stacking and returns to the origin", async () => {
       box.stub!.handle("feedsPage", () => ({ articles: [1, 2, 3].map(id => focusRow(id, `Article ${id}`)), has_more: false, next_cursor: null, hidden_count: 0, scope: "feed:1" }));
-      const { ref, host } = setup(false, [], null, true);
-      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
-      act(() => host.querySelector<HTMLButtonElement>("button.reader-source")!.click());
-      await settle();
-      await act(async () => host.querySelector<HTMLButtonElement>('[data-reader-drawer-row="2"] .reader-article-drawer-main')!.click());
-      await harness.flush();
-      expect(title(host)).toBe("Article 2");
-      key("j"); await harness.flush();
-      expect(title(host)).toBe("Article 3");
-      expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_A);
+      const { ref, host, calls } = setup(false, [], null, true);
+      const detour = async () => {
+        await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+        act(() => host.querySelector<HTMLButtonElement>("button.reader-source")!.click());
+        await settle();
+        await act(async () => host.querySelector<HTMLButtonElement>('[data-reader-drawer-row="2"] .reader-article-drawer-main')!.click());
+        await harness.flush();
+        expect(title(host)).toBe("Article 2");
+        key("j"); await harness.flush();
+        expect(title(host)).toBe("Article 3");
+      };
+      // 岔路里由根壳关闭：列表仍定位到岔开之前的那篇。
+      await detour();
+      act(() => calls.onClose());
+      expect(calls.onClosed).toHaveBeenLastCalledWith({ returnArticleId: ARTICLE_A, dismissedIds: [] });
+      await detour();
       act(() => { expect(ref.current!.back()).toBe(true); });
       expect(title(host)).toBe("Article 1");
       act(() => { expect(ref.current!.back()).toBe(false); });
@@ -974,10 +991,10 @@ describe("ReaderHost standalone", () => {
       await act(async () => { await ref.current!.openArticle(ARTICLE_A, { skipNav: true, citationSource: { kind: "new" } }); });
       key("j"); await harness.flush();
       expect(title(host)).toBe("Article 1");
-      expect(ref.current!.getReturnArticleId()).toBeNull();
       act(() => ref.current!.close());
       expect(calls.onClose).toHaveBeenCalledOnce();
       expect(calls.onExit).toHaveBeenCalledExactlyOnceWith({ to: "main" });
+      expect(calls.onClosed).toHaveBeenCalledExactlyOnceWith({ returnArticleId: null, dismissedIds: [] });
     });
   });
 

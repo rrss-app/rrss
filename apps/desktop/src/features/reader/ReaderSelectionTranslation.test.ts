@@ -1,6 +1,6 @@
-import { deferred } from "../test/deferred";
+import { deferred } from "../../test/deferred";
 import { afterEach, expect, it } from "vitest";
-import type { SelectionTranslation } from "../bindings";
+import type { SelectionTranslation } from "../../bindings";
 import {
   SELECTION_TRANSLATION_LIMIT,
   hasSelectionTranslation,

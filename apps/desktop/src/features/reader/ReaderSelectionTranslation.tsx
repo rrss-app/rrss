@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { SELECTION_TRANSLATE_MAX_CHARS, type SelectionTranslation, type SelectionTranslationConfig, type TranslationCommandError } from "../bindings";
-import { formatError } from "../lib/errors";
-import { api, copyText } from "../lib/api";
-import { i18n, useTranslation } from "../i18n";
-import type { ReaderSelection } from "./BlockView";
-import { FloatingMenu } from "./FloatingMenu";
-import { Icon } from "./Icon";
+import { SELECTION_TRANSLATE_MAX_CHARS, type SelectionTranslation, type SelectionTranslationConfig, type TranslationCommandError } from "../../bindings";
+import { formatError } from "../../lib/errors";
+import { api, copyText } from "../../lib/api";
+import { i18n, useTranslation } from "../../i18n";
+import type { ReaderSelection } from "../../components/BlockView";
+import { FloatingMenu } from "../../components/FloatingMenu";
+import { Icon } from "../../components/Icon";
 
 /** 本次运行内记住的成功结果上限。超出时丢掉最早的已完成项，不丢掉进行中的请求。 */
 export const SELECTION_TRANSLATION_LIMIT = 200;

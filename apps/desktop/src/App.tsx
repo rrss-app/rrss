@@ -145,6 +145,8 @@ function DesktopShell() {
   const chatContext = threadId > 0 ? drafts.threadContext(threadId) : newChatContext;
   const [jump] = useState(createJumpController);
   const readerRef = useRef<ReaderHostHandle>(null);
+  // 阅读器正在读的那篇（经 onReading 推来）：从搜索打开的文章再唤出搜索时据此回选。
+  const readingRef = useRef<number | null>(null);
   const trainingRef = useRef<FocusTrainingHandle>(null);
   // 评分的所有写入方（训练条、阅读器 x / 篇目踩）共用一条按文章的写入顺序。
   const [ratings] = useState(createArticleWriteOrder);
@@ -194,12 +196,11 @@ function DesktopShell() {
       if (id === "web-warning") webLinks.cancel();
       if (id === "settings") { setConnectSeed(false); setSettingsAnchor(undefined); }
       if (id === "feed-edit") setEditFeed(null);
-      // 阅读期间保留当前条目供上下篇定位，返回未读列表时按宿主范围重读。
       // 搜索保活由阅读器的关闭去向决定（见 leaveReader）：引用发送转到对话时保留，引用来源还能回到这次阅读。
+      // 列表的返回定位由阅读器关闭后经 onClosed 交还。
       if (id === "reader") {
         webLinks.cancel();
         readerCitations.end();
-        void readerListOwner(readerListRef.current, { focus, column })?.readerClosed(readerRef.current?.getReturnArticleId(), readerRef.current?.getDismissedArticleIds());
       }
     },
   });
@@ -218,7 +219,7 @@ function DesktopShell() {
   const layer = (id: Overlay) => ({ zIndex: 20 + Math.max(0, stack.indexOf(id)) });
   const openSearch = useCallback(() => {
     // 阅读从搜索打开的文章时再唤出搜索：恢复原来的结果，选中正在读的这篇。
-    if (searchAwayRef.current) setSearchReturnId(readerRef.current?.getSourceArticle()?.id ?? null);
+    if (searchAwayRef.current) setSearchReturnId(readingRef.current);
     setCommandPaletteOpen(true);
   }, []);
   const closeSearch = useCallback(() => { setCommandPaletteOpen(false); setSearchAway(false); }, []);
@@ -548,7 +549,10 @@ function DesktopShell() {
       shortcuts={top === "reader" && !commandPaletteOpen && !pendingLeave} inert={trapBackground} style={layer("reader")}
       onAsk={(title, message, onOk) => { setConfirm({ title, message, onOk }); open("confirm"); }}
       onTranslateSettings={() => { setSettingsTab("translate"); open("settings"); }}
-      onRequestOpen={() => open("reader")} onClose={overlays.closeTopWithoutGuard} onCite={readerCitations.add} citationTray={readerCitations.tray} onTrayEscape={readerCitations.escape} onContinueAsking={readerCitations.ask} onExit={leaveReader} notify={setToast} onRateArticle={rateArticle} onDislikeArticle={dislikeArticle} />
+      onRequestOpen={() => open("reader")} onClose={overlays.closeTopWithoutGuard}
+      // 阅读期间保留当前条目供上下篇定位；关闭后列表按交还的篇目定位、收起踩掉的行，返回未读列表时按宿主范围重读。
+      onClosed={closed => void readerListOwner(readerListRef.current, { focus, column })?.readerClosed(closed.returnArticleId, closed.dismissedIds)}
+      onReading={id => { readingRef.current = id; }} onCite={readerCitations.add} citationTray={readerCitations.tray} onTrayEscape={readerCitations.escape} onContinueAsking={readerCitations.ask} onExit={leaveReader} notify={setToast} onRateArticle={rateArticle} onDislikeArticle={dislikeArticle} />
     {stack.includes("settings") && <div className="overlay settings-overlay" style={layer("settings")} inert={top !== "settings" || commandPaletteOpen || !!pendingLeave}>
       <div ref={settingsRootRef} className="drawer settings settings-drawer" role="dialog" aria-modal={modalTop === "settings" && !commandPaletteOpen}
         aria-labelledby="settings-title" aria-describedby="settings-desc">
