@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchHitView, SearchQuery } from "../../lib/api";
+import { articleState } from "../../lib/articleState";
 import { formatNotice } from "../../lib/notice";
-import { DEFAULT_FILTERS, publishedSince, SEARCH_LIMIT, type SearchFilters } from "./searchFilters";
+import { DEFAULT_FILTERS, publishedSince, SEARCH_LIMIT, SEARCH_ROW_FIELDS, type SearchFilters } from "./searchFilters";
 
 export type SearchStatus = "idle" | "short" | "loading" | "ready" | "error";
 
@@ -71,7 +72,8 @@ export function useSearchSession({ active, search, debounceMs = 180, minLength =
         query: q, scope: filters.scope, feed_ids: filters.feedIds,
         published_since: publishedSince(filters.time), limit: SEARCH_LIMIT,
       };
-      Promise.resolve().then(() => searchRef.current(request)).then(
+      // 结果里的已读、收藏校正搜索发出前记下的文章状态。
+      Promise.resolve().then(() => articleState.sync(() => searchRef.current(request), (hits) => hits, SEARCH_ROW_FIELDS)).then(
         (hits) => { if (generation.current === gen) setResult({ status: "ready", hits, searched: q, error: "" }); },
         (err) => { if (generation.current === gen) setResult((cur) => ({ ...cur, status: "error", error: formatNotice("", err) })); },
       );

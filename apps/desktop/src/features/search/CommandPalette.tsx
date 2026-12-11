@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { FeedView, SearchHitBlocksView, SearchHitView, SearchQuery, ThreadSearchHitView } from "../../lib/api";
+import { useArticleRows } from "../../lib/articleState";
 import { useExposureTracker, type ExposureObserver } from "../../lib/useExposureTracker";
 import { withPrefix } from "../../lib/notice";
 import type { ReaderSearchOpen } from "../reader";
@@ -10,7 +11,7 @@ import { Trans, useTranslation } from "../../i18n";
 import { Highlight } from "./Highlight";
 import { SearchFilterBar, type SearchKind } from "./SearchFilterBar";
 import { Score, SearchPreview } from "./SearchPreview";
-import { DEFAULT_FILTERS, filtersActive, SEARCH_LIMIT } from "./searchFilters";
+import { DEFAULT_FILTERS, filtersActive, SEARCH_LIMIT, SEARCH_ROW_FIELDS } from "./searchFilters";
 import { useHitBlocks } from "./useHitBlocks";
 import { useSearchSession } from "./useSearchSession";
 import { THREAD_SEARCH_LIMIT, useThreadSearch, type ThreadSearch } from "./useThreadSearch";
@@ -57,6 +58,8 @@ export function CommandPalette({ open, topmost = true, region = "window", feeds 
   const alive = open || keepAlive;
   const session = useSearchSession({ active: alive, search: onSearch });
   const { query, setQuery, filters, setFilters, status, hits, searched, error, retry } = session;
+  // 显示用的行合并文章状态（在阅读器里读过、收藏过的结果随之更新）；选中、恢复等仍跟原结果走。
+  const rows = useArticleRows(hits, SEARCH_ROW_FIELDS);
   const [active, setActive] = useState(0);
   // 「文章 / 对话」：默认文章；关掉浮层回到文章。
   const [kind, setKind] = useState<SearchKind>("articles");
@@ -192,7 +195,7 @@ export function CommandPalette({ open, topmost = true, region = "window", feeds 
     setActive((i) => Math.max(0, Math.min(hits.length - 1, i + delta)));
   };
   const clear = () => { setQuery(""); inputRef.current?.focus(); };
-  const selected = hits[active] ?? null;
+  const selected = rows[active] ?? null;
   const hasQuery = query.trim().length > 0;
   const loading = status === "loading";
   const showResults = hits.length > 0 && (status === "ready" || status === "loading" || status === "error");
@@ -304,7 +307,7 @@ export function CommandPalette({ open, topmost = true, region = "window", feeds 
                 </div>
               ) : showResults ? (
                 <div role="listbox" aria-label={t("results.articles")}>
-                  {hits.map((hit, i) => (
+                  {rows.map((hit, i) => (
                     <SearchRow key={hit.id} hit={hit} index={i} query={searched} selected={i === active} flash={i === flash} onPick={pick} observe={observe} />
                   ))}
                 </div>
@@ -319,7 +322,7 @@ export function CommandPalette({ open, topmost = true, region = "window", feeds 
               <div ref={previewRef} className="search-preview">
                 {selected && showResults
                   ? <SearchPreview key={selected.id} hit={selected} query={searched} blocks={blocks} minutes={minutes.data ?? 0}
-                      results={tier === "wide" ? hits : null} onOpen={pick} />
+                      results={tier === "wide" ? rows : null} onOpen={pick} />
                   : tips}
               </div>
             ) : null}

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
 import * as apiModule from "../../lib/api";
 import * as preview from "../../lib/preview";
@@ -7,7 +7,8 @@ import { deferred } from "../../test/deferred";
 import { flushUpdates } from "../../test/react";
 import { focusRow, TWO_ARTICLE_PAGE } from "../../test/fixtures/reader";
 import { ruleFixture, rulesPageFixture } from "../../test/fixtures/settings";
-import { createFocusSession, type FocusSession } from "./focusSession";
+import { createArticleState, type ArticleState } from "../../lib/articleState";
+import { createFocusSession, type FocusSession, type FocusSessionOptions } from "./focusSession";
 
 let session: FocusSession;
 beforeEach(() => {
@@ -453,51 +454,120 @@ it("a card dislike veils in place, can be undone, pauses while held, then swaps 
   } finally { vi.useRealTimers(); }
 });
 
-it("skips feeds publish when only volatile fetch timestamps change, and defers background sync while hidden", async () => {
-  const makeTree = (lastFetchedAt: number, title = "Alpha") => ({
-    folders: [],
-    uncategorized: [{
-      id: 1, title, icon_href: "", url: "https://a.example/rss",
-      error: null, noisy: false, folder_id: 0, retention_days: null, interval_minutes: null,
-      last_fetched_at: lastFetchedAt, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false,
-    }],
-    folder_combo: [],
-  });
+it("defers background sync while hidden without keeping a feed tree of its own", async () => {
   const focus = vi.spyOn(api, "focus").mockResolvedValue(TWO_ARTICLE_PAGE);
-  const readFeeds = vi.fn().mockResolvedValue(makeTree(100));
+  const readFeeds = vi.fn().mockResolvedValue({ folders: [], uncategorized: [], folder_combo: [] });
   session = createFocusSession(vi.fn(), readFeeds);
   session.start();
   await flushUpdates();
-
-  const initialFeeds = session.getSnapshot().feeds;
+  expect(readFeeds).not.toHaveBeenCalled();
   const listener = vi.fn();
   const stop = session.subscribe(listener);
 
-  // Hide view: backgroundChanged with only last_fetched_at change neither notifies listeners nor queries focus.
+  // Hidden: background and restore signals only mark the list dirty; the highest-priority mode wins.
   session.setVisible(false);
   const callsWhileHidden = focus.mock.calls.length;
-  await session.backgroundChanged(makeTree(200));
+  await session.backgroundChanged();
+  await session.adoptLatest();
+  await session.backgroundChanged({ autoAdopt: false });
   expect(focus.mock.calls.length).toBe(callsWhileHidden);
-  expect(session.getSnapshot().feeds).toBe(initialFeeds);
   expect(listener).not.toHaveBeenCalled();
 
-  // Rename feed: updates feeds reference, still defers focus query; adoptLatest wins over background priority.
-  await session.adoptLatest(makeTree(300, "Alpha Renamed"));
-  expect(focus.mock.calls.length).toBe(callsWhileHidden);
-  expect(session.getSnapshot().feeds[0].title).toBe("Alpha Renamed");
-  expect(listener).toHaveBeenCalledTimes(1);
-
-  // A later lower-priority update keeps adoptLatest pending, but its newer tree stays applied.
-  await session.backgroundChanged(makeTree(400, "Alpha Latest"));
-  expect(focus.mock.calls.length).toBe(callsWhileHidden);
-  expect(session.getSnapshot().feeds[0].title).toBe("Alpha Latest");
-
-  // Returning to visible executes the single deferred adoptLatest once, without replaying an older tree.
+  // Returning to visible executes the single deferred adoptLatest once.
   focus.mockResolvedValueOnce({ ...TWO_ARTICLE_PAGE, articles: [focusRow(9, "Fresh Top")] });
   session.setVisible(true);
   await flushUpdates();
   expect(focus.mock.calls.length).toBe(callsWhileHidden + 1);
   expect(session.getSnapshot().page?.articles[0].id).toBe(9);
-  expect(session.getSnapshot().feeds[0].title).toBe("Alpha Latest");
+  expect(readFeeds).not.toHaveBeenCalled();
   stop();
+});
+
+it("names failed sources of a manual refresh from the shared feed tree", async () => {
+  const notify = vi.fn();
+  const feed = { id: 5, title: "Alpha Source", icon_href: "", url: "https://a.example/rss", error: null, noisy: false, folder_id: 0,
+    retention_days: null, interval_minutes: null, last_fetched_at: null, next_fetch_at: null, limited_until: null, health: null, position: 0, empty: false };
+  const readFeeds = vi.fn().mockResolvedValue({ folders: [], uncategorized: [feed], folder_combo: [] });
+  session = createFocusSession(notify, readFeeds);
+  vi.spyOn(apiModule, "onSchedulerUpdated").mockResolvedValue(() => {});
+  vi.spyOn(api, "refresh").mockResolvedValue({ run_id: "run", operation_id: 1 });
+  vi.spyOn(api, "schedulerStatus").mockResolvedValue({
+    run_id: "run", version: 1, stopped: false, background: [], background_requested: 0, background_completed: 0, feed_pause: null,
+    operations: [{ id: 1, target: 1, completed: 1, inserted: 0, failed: 1, failed_feeds: [5], deleted: 0, skipped: 0, done: true, error: null }],
+  });
+  vi.spyOn(api, "focus").mockResolvedValue(TWO_ARTICLE_PAGE);
+  session.start(); await flushUpdates();
+  await session.refresh();
+  expect(readFeeds).toHaveBeenCalledTimes(1);
+  expect(notify.mock.calls.at(-1)?.[0].message).toContain("Alpha Source");
+});
+
+describe("shared article state", () => {
+  let store: ArticleState;
+  let other: FocusSession;
+  const make = (options?: FocusSessionOptions) => createFocusSession(vi.fn(), api.feeds, async () => {}, { ...options, articles: store });
+  beforeEach(() => { store = createArticleState(); session = make(); other = make({ scope: "folder:1" }); });
+  afterEach(() => { other.stop(); });
+
+  it("shows another list's read, star and rating writes, keeps them through background updates and lets a later full read correct them", async () => {
+    const focus = vi.spyOn(api, "focus").mockResolvedValue(TWO_ARTICLE_PAGE);
+    const star = vi.spyOn(api, "starArticle").mockResolvedValue(undefined);
+    session.start(); other.start(); await flushUpdates();
+    const row = (list: FocusSession, id: number) => list.findArticle(id);
+
+    other.setRead(1, true);
+    other.setFeedback(2, -1);
+    expect(await other.toggleStar(2, false)).toBe(true);
+    expect(star).toHaveBeenCalledWith(2, true);
+    expect(row(session, 1)?.read).toBe(true);
+    expect(row(session, 2)).toMatchObject({ starred: true, feedback: -1 });
+
+    // A background update from before the writes does not roll them back.
+    await session.backgroundChanged();
+    expect(row(session, 1)?.read).toBe(true);
+    expect(row(session, 2)?.starred).toBe(true);
+
+    // A full read issued after the writes is newer than them; it also corrects the other list.
+    focus.mockResolvedValueOnce({ ...TWO_ARTICLE_PAGE, articles: [{ ...focusRow(1, "A"), read: false }, focusRow(2, "B")] });
+    await session.reload();
+    expect(row(session, 1)?.read).toBe(false);
+    expect(row(other, 1)?.read).toBe(false);
+    expect(row(other, 2)).toMatchObject({ starred: false, feedback: undefined });
+
+    // A write that lands while a read is in flight wins over that read.
+    const slow = deferred<typeof TWO_ARTICLE_PAGE>();
+    focus.mockImplementationOnce(() => slow.promise);
+    const reading = session.reload();
+    await flushUpdates();
+    other.setRead(2, true);
+    slow.resolve(TWO_ARTICLE_PAGE);
+    await reading;
+    expect(row(session, 2)?.read).toBe(true);
+  });
+
+  it("keeps view side effects in each list: single reads reveal spot checks, bulk marks do not, and a starred list reloads on star changes", async () => {
+    const spot = { ...focusRow(3, "Spot"), spot_check: true };
+    const starred = new Set([1, 2]);
+    const focus = vi.spyOn(api, "focus").mockImplementation(async (_cluster, opts) => opts?.scope
+      ? { ...TWO_ARTICLE_PAGE, list_scope: "starred", articles: [...starred].map((id) => ({ ...focusRow(id, `Starred ${id}`), starred: true })) }
+      : { ...TWO_ARTICLE_PAGE, articles: [...TWO_ARTICLE_PAGE.articles, spot] });
+    vi.spyOn(api, "starArticle").mockImplementation(async (id, on) => { if (on) starred.add(id); else starred.delete(id); });
+    vi.spyOn(api, "markClusterRead").mockResolvedValue([3]);
+    session.start(); other.start(); await flushUpdates();
+
+    await session.markGroupRead(7);
+    expect(session.findArticle(3)?.read).toBe(true);
+    expect(session.getSnapshot().spotReviews[3]).toBeUndefined();
+    store.set(3, { read: false });
+    session.setRead(3, true);
+    expect(session.getSnapshot().spotReviews[3]).toMatchObject({ up: true });
+
+    // Unstarring in the main list drops the row from the starred column at once and rereads that column.
+    const reads = focus.mock.calls.length;
+    expect(await session.toggleStar(1, true)).toBe(true);
+    expect(other.getSnapshot().page?.articles.map((item) => item.id)).toEqual([2]);
+    await flushUpdates();
+    expect(focus.mock.calls.length).toBe(reads + 1);
+    expect(focus.mock.calls.at(-1)?.[1]).toMatchObject({ scope: "folder:1" });
+  });
 });

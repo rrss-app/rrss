@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FeedsPage } from "../../lib/api";
+import { createArticleState } from "../../lib/articleState";
 import { createApiStub, type ApiStub } from "../../test/api";
 import { deferred } from "../../test/deferred";
 import { focusRow } from "../../test/fixtures/reader";
@@ -255,4 +256,39 @@ it("waits for the saved scope before the reactivation catch-up", async () => {
   expect(session.getSnapshot().listScope).toBe("unread");
   expect(feedsPage).toHaveBeenCalled();
   expect(feedsPage.mock.calls.every(call => call[0] === "folder:7")).toBe(true);
+});
+
+it("rows and cached scopes show the shared article state; single reads refresh counts while the list is observed", async () => {
+  const store = createArticleState();
+  session = createFeedsSession(vi.fn(), store);
+  box.api!.handle("settingsSchema", () => schema());
+  box.api!.handle("feedsPage", (scope) => scope === "feed:9" ? pageOf([9], { scope: "feed:9" }) : pageOf([1, 2, 3]));
+  box.api!.handle("feedCounts", () => emptyCounts);
+  box.api!.handle("setSetting", async (id, value) => ({ id, value }));
+  session.start();
+  await flushUpdates();
+  const stop = session.subscribe(() => {});
+  const counts = box.api!.callCount("feedCounts");
+  const shown = (id: number) => session.getSnapshot().articles.find((row) => row.id === id);
+
+  // Written by another list or the reader: rows follow; only a single read change refreshes counts.
+  store.set(2, { read: true });
+  store.set(3, { starred: true });
+  store.setMany([1], { read: true });
+  expect([shown(1)?.read, shown(2)?.read, shown(3)?.starred]).toEqual([true, true, true]);
+  expect(box.api!.callCount("feedCounts")).toBe(counts + 1);
+
+  // Changes while another scope shows reach the cached rows when switching back.
+  await session.setScope("feed:9");
+  store.set(2, { read: false });
+  expect(box.api!.callCount("feedCounts")).toBe(counts + 2);
+  const back = session.setScope("all");
+  expect([shown(2)?.read, shown(3)?.starred]).toEqual([false, true]);
+  await back;
+
+  // Nobody watching: no count refresh, but the snapshot still reads the latest state.
+  stop();
+  store.set(1, { read: false });
+  expect(box.api!.callCount("feedCounts")).toBe(counts + 2);
+  expect(shown(1)?.read).toBe(false);
 });

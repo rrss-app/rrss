@@ -122,7 +122,7 @@ it("handles tray restore by hidden duration and dirty flags through a single syn
   box.events.emit("window:restored", { dirty_feeds: true, dirty_status: true, hidden_ms: 15 * 60_000 });
   await harness.flush();
   await harness.flush();
-  expect(focus.backgroundChanged).toHaveBeenCalledWith(expect.anything(), { autoAdopt: false });
+  expect(focus.backgroundChanged).toHaveBeenCalledWith({ autoAdopt: false });
   expect(focus.adoptLatest).not.toHaveBeenCalled();
   expect(feeds.invalidate).toHaveBeenCalledTimes(1);
   expect(statusReads).toBe(statusAfterMount + 1);

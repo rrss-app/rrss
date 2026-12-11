@@ -1,12 +1,12 @@
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FocusPane } from "../../components/FocusPane";
 import type { SignalSurface } from "../../bindings";
-import { api, copyText, type ArticleView, type CitationView, type FeedTree } from "../../lib/api";
+import { api, copyText, type ArticleView, type CitationView, type FeedTree, type FeedView } from "../../lib/api";
 import { feedQueryOptions } from "../../lib/feedQuery";
 import { useTranslation } from "../../i18n";
 import { trackEvent } from "../../lib/signals";
-import { navigableRowIndices, rowKey } from "../../lib/focusUtils";
+import { flattenFeeds, navigableRowIndices, rowKey } from "../../lib/focusUtils";
 import { isTypingTarget } from "../../lib/shortcuts";
 import { useWindowKeydown } from "../../lib/useWindowKeydown";
 import { useFocusSnapshot, type FocusNotice, type FocusSession } from "./focusSession";
@@ -17,6 +17,8 @@ import { createClusterSummaries, useClusterSummaries } from "./clusterSummaries"
 import type { ArticleWriteOrder } from "../../lib/articleWriteOrder";
 import { FocusLedes, FocusWelcome, useOnboardingSettings } from "./FocusOnboarding";
 import { hasSavedPages, subscriptions, useFirstFetch } from "./onboarding";
+
+const NO_FEEDS: FeedView[] = [];
 
 export const FocusScreen = memo(function FocusScreen({ session, active, shortcuts, onOpen, onCite, onCiteGroup, onRate, ratings, onOpenDigest, onOpenSearch, onOpenFeed, onManageModels, notify, surface = "focus", column, onFeedsChanged, onConnectModel, onNetworkSettings, languageLine, feedsPaused = false, reopenChecklist = 0 }: {
   session: FocusSession;
@@ -59,6 +61,7 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   // 初次使用只在主界面的今日焦点：订阅数来自共享的订阅树快照，读到之前不出空库版面。
   // 只有手动收录网页文章（没有 RSS 订阅）时不退回空库版面，免得切到「收藏 / 未读」把顶栏藏掉。
   const tree = useQuery(feedQueryOptions()).data;
+  const feeds = useMemo(() => tree ? flattenFeeds(tree) : NO_FEEDS, [tree]);
   const subscribed = column ? [] : subscriptions(tree);
   const firstFetch = useFirstFetch(subscribed, feedsPaused);
   const checklist = useOnboardingSettings(notify);
@@ -209,7 +212,7 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
       articles={(state.page?.articles.length ?? 0) > 0} reopenRevision={reopenChecklist} />}
     hiddenMenuItem={(close) => <HiddenMenuItem scope={hiddenScope} onSelect={() => { close(); setHiddenOpen(true); }} />} scrollRootRef={scrollRoot} onObserveArticle={observeExposure}
     spotReviews={state.spotReviews} spotBusy={state.spotBusy} onSpotAction={(id, action) => void session.decideSpotCheck(id, action)}
-    page={state.page} feeds={state.feeds} expandedCluster={state.expandedCluster}
+    page={state.page} feeds={feeds} expandedCluster={state.expandedCluster}
     onFilter={session.setFilter} onListScope={session.setListScope} onExpand={session.setExpanded}
     onMarkGroupRead={(id) => void session.markGroupRead(id)} onCiteGroup={onCiteGroup ? (id) => void citeGroup(id) : undefined}
     onSummarize={summarize} clusterSummary={clusterSummary} clusterSummaryShown={clusterSummaryShown}

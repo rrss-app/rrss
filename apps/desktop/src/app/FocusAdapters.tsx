@@ -7,12 +7,14 @@ import { CommandPalette } from "../features/search";
 import { useTranslation } from "../i18n";
 import type { FeedView } from "../lib/api";
 import { feedQueryOptions } from "../lib/feedQuery";
+import { flattenFeeds } from "../lib/focusUtils";
 import { SettingsPanel } from "../settings/SettingsPanel";
 
 /** 阅读器的上下篇跟随打开它的列表：主焦点、栏目或订阅时间线。 */
 export type ReaderList = "focus" | "column" | "feeds";
 
 const EMPTY_FEEDS: FeedView[] = [];
+const noFeeds = () => EMPTY_FEEDS;
 
 /** 跨域适配只在使用者处订阅快照，根壳不复制文章列表；阅读器关闭时不因后台刷源重渲染。 */
 export const FocusReader = forwardRef<ReaderHostHandle, Omit<ComponentProps<typeof ReaderHost>, "nav" | "listVia" | "listTitle" | "onReadChange" | "onToggleStar" | "onRate" | "onDislike"> & { focus: FocusSession; column: FocusSession; feeds: FeedsSession; list: ReaderList; columnName: string; onRateArticle: ComponentProps<typeof ReaderHost>["onRate"]; onDislikeArticle: ComponentProps<typeof ReaderHost>["onDislike"] }>(function FocusReader({ focus, column, feeds, list, columnName, onRateArticle, onDislikeArticle, ...props }, ref) {
@@ -56,10 +58,10 @@ export function FocusColumnScreen({ feeds, scope, name, ...props }: Omit<Compone
   return <FocusScreen {...props} surface="focus_column" column={heading} />;
 }
 
-/** 搜索浮层只在打开或保活期间订阅来源列表，不把 feeds 订阅泄漏到根壳。 */
-export function FocusCommandPalette({ focus, ...props }: Omit<ComponentProps<typeof CommandPalette>, "feeds"> & { focus: FocusSession }) {
-  const alive = props.open || props.keepAlive;
-  const feeds = useSyncExternalStore(focus.subscribe, () => (alive ? focus.getSnapshot().feeds : EMPTY_FEEDS));
+/** 搜索浮层的来源筛选直读订阅树查询缓存，只在打开或保活期间取值，关闭时树变化不重渲染。`focus` 只为兼容根壳现有传参。 */
+export function FocusCommandPalette({ focus: _focus, ...props }: Omit<ComponentProps<typeof CommandPalette>, "feeds"> & { focus?: FocusSession }) {
+  const alive = !!(props.open || props.keepAlive);
+  const feeds = useQuery({ ...feedQueryOptions(), enabled: alive, select: alive ? flattenFeeds : noFeeds }).data ?? EMPTY_FEEDS;
   return <CommandPalette {...props} feeds={feeds} />;
 }
 

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { api, type ArticleView, type FeedTree, type FeedView, type FocusPage, type SearchQuery } from "../../lib/api";
+import { api, type ArticleView, type FeedTree, type FocusPage, type SearchQuery } from "../../lib/api";
+import { articleState, type ArticleChange, type ArticleState, type RowField } from "../../lib/articleState";
 import { trackEvent } from "../../lib/signals";
 import { applyStarToFocusPage, flattenFeeds, focusBlocks, focusExcludes, mergeFocusPage, mergeLowerArrivals, promoteArrivals, refreshFocusRows, rowKey } from "../../lib/focusUtils";
 import { i18n } from "../../i18n";
@@ -13,13 +14,13 @@ import type { DislikeAction, DislikeState } from "../../components/DislikeVeil";
 
 // 约一张普通卡片的高度（px）；超过此距离视为已离开列表顶部。
 const BROWSING_SCROLL_THRESHOLD = 88;
+const ROW_FIELDS: readonly RowField[] = ["read", "starred", "feedback"];
 
 export type FocusNotice = { message: string; holdMs?: number; actionLabel?: string; onAction?: () => void; secondaryLabel?: string; onSecondary?: () => void };
 export type FocusSnapshot = {
   spotReviews: Record<number, SpotReview>;
   spotBusy: boolean;
   page: FocusPage | null;
-  feeds: FeedView[];
   expandedCluster: number | null;
   loading: boolean;
   loadingMore: boolean;
@@ -41,13 +42,15 @@ export type FocusSessionOptions = {
   scope?: string;
   /** 按范围标已读成功后通知外层刷新未读数。 */
   onMarked?: () => void;
+  /** 文章的已读、收藏与评分；缺省是应用内唯一的那份。 */
+  articles?: ArticleState;
 };
 
-/** 焦点域的唯一快照。根壳只装配实例，不订阅列表；切页不销毁当前范围。 */
+/** 焦点域的唯一快照。根壳只装配实例，不订阅列表；切页不销毁当前范围。来源列表由订阅树查询缓存提供，`readFeeds` 只在点名失败源时读。 */
 export function createFocusSession(notify: (notice: FocusNotice) => void, readFeeds: () => Promise<FeedTree> = api.feeds, rulesChanged: () => Promise<void> = async () => {}, options?: FocusSessionOptions) {
   let state: FocusSnapshot = {
     spotReviews: {}, spotBusy: false,
-    page: null, feeds: [], expandedCluster: null,
+    page: null, expandedCluster: null,
     loading: false, loadingMore: false, moreError: "", refreshing: false, revision: 0, dataRevision: 0, pendingNew: 0, readerReturn: null,
     dislikes: {},
   };
@@ -59,10 +62,11 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   let expandTicket = 0;
   // 展开前标题行后面的那篇代表；`null` 表示当时没有代表文章。
   const representatives = new Map<number, ArticleView | null>();
-  let feedsGeneration = 0;
+  const articleStore = options?.articles ?? articleState;
+  let detachArticles: (() => void) | undefined;
   let active = false;
   let visible = true;
-  // 隐藏期间只记下待补的同步方式；订阅树在收到时已经应用，补拉不再带旧树。
+  // 隐藏期间只记下待补的同步方式；补拉只重读列表。
   let pendingSync: "background" | "restore-banner" | "restore-adopt" | null = null;
   let browsingStarted = false;
   let visibleEnd = 0;
@@ -88,6 +92,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     if (!page && !scope) return api.focus(expanded);
     return api.focus(expanded, { ...page, ...(scope ? { scope } : {}) });
   };
+  // 整页读取以服务端为准校正文章状态；后台静默更新仍保留本地已显示的状态。
+  const readPage = (...args: Parameters<typeof focusQuery>) => articleStore.sync(() => focusQuery(...args), (result) => result.articles, ROW_FIELDS);
   let writes: Promise<void> = Promise.resolve();
   let moreRequest: Promise<void> | null = null;
   const dismissedIds = new Set<number>();
@@ -114,7 +120,12 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     keptReading = true;
     return { ...page, articles: [...page.articles.slice(0, insert), old[at], ...page.articles.slice(insert)] };
   };
+  const withState = (page: FocusPage) => {
+    const rows = articleStore.mergeRows(page.articles, ROW_FIELDS);
+    return rows === page.articles ? page : { ...page, articles: rows };
+  };
   const publish = (patch: Partial<FocusSnapshot>) => {
+    if (patch.page) patch = { ...patch, page: withState(patch.page) };
     if (pendingPage && patch.page) {
       for (const row of patch.page.articles) if (row.row_kind === 0) pendingIds.delete(row.id);
       for (const id of dismissedIds) pendingIds.delete(id);
@@ -249,7 +260,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     await writes;
     if (!owns(gen)) return;
     try {
-      const page = await focusQuery(requestedCluster);
+      const page = await readPage(requestedCluster);
       if (owns(gen)) {
         pageGeneration = gen;
         ingestedThrough = page.ingested_through;
@@ -273,7 +284,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     publish({ loadingMore: true, moreError: "" });
     const request = (async () => {
       try {
-        const more = await focusQuery(state.expandedCluster, { excludeIds, excludeClusterIds, more: true });
+        const more = await readPage(state.expandedCluster, { excludeIds, excludeClusterIds, more: true });
         if (owns(gen)) publish({ page: visiblePage(mergeFocusPage(state.page, more)) });
       } catch (err) {
         if (owns(gen)) publish({ moreError: formatNotice(i18n.t("session.loadFailed", { ns: "focus" }), err) });
@@ -293,37 +304,26 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     return reload();
   }
 
-  const sameFeeds = (a: readonly FeedView[], b: readonly FeedView[]) => {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      const x = a[i], y = b[i];
-      if (x.id !== y.id || x.title !== y.title || x.noisy !== y.noisy
-        || x.url !== y.url || x.icon_href !== y.icon_href || x.folder_id !== y.folder_id
-        || x.position !== y.position || x.empty !== y.empty) return false;
-    }
-    return true;
-  };
-
-  function applyFeeds(tree: FeedTree) {
-    const next = flattenFeeds(tree);
-    if (!sameFeeds(state.feeds, next)) publish({ feeds: next });
-  }
-
-  async function reloadFeeds() {
-    const gen = ++feedsGeneration;
-    try {
-      const tree = await readFeeds();
-      if (!active || gen !== feedsGeneration) return;
-      applyFeeds(tree);
-    } catch { /* 失败或被写入取消的读取不清空现有来源。 */ }
-  }
-
-  function feedsChanged(tree?: FeedTree) {
-    ++feedsGeneration; // 保存前启动的读取不再拥有来源快照。
+  /** 改名、移动和退订也改变文章标题、规则作用域或列表内容。新树已在查询缓存里，参数只为兼容现有调用方。 */
+  function feedsChanged(_tree?: FeedTree) {
     if (!active) return;
-    if (tree) applyFeeds(tree);
-    // 改名、移动和退订也改变文章标题、规则作用域或列表内容。
     return reload();
+  }
+
+  /** 文章状态的订阅回调：行合并上新状态；单篇写入触发本列表的视图副作用（抽查揭示、收藏范围重读）。 */
+  function articlesChanged(changes: readonly ArticleChange[]) {
+    if (state.page) {
+      const page = withState(state.page);
+      if (page !== state.page) publish({ page });
+    }
+    for (const { id, patch, kind } of changes) {
+      if (kind !== "write") continue;
+      if (patch.read) revealSpotCheck(id, true);
+      if (patch.starred !== undefined && state.page?.list_scope === "starred") {
+        publish({ page: applyStarToFocusPage(state.page, id, patch.starred) });
+        void reload();
+      }
+    }
   }
 
   const SYNC_RANK = { background: 1, "restore-banner": 2, "restore-adopt": 3 } as const;
@@ -332,11 +332,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
    * 后台静默取第一页：`autoAdopt` 为真且未开始浏览时直接采用新内容；否则就地更新并用「有 N 篇新内容」提示。
    * 主视图处于保活隐藏态时只标脏，不发起列表 IPC，切回前景后再补一次。
    */
-  async function backgroundChanged(tree?: FeedTree, options?: { autoAdopt?: boolean }) {
+  async function backgroundChanged(options?: { autoAdopt?: boolean }) {
     const autoAdopt = options?.autoAdopt ?? true;
-    ++feedsGeneration;
     if (!active) return;
-    if (tree) applyFeeds(tree);
     if (!visible) {
       const mode = autoAdopt ? "background" : "restore-banner";
       if (!pendingSync || SYNC_RANK[mode] >= SYNC_RANK[pendingSync]) pendingSync = mode;
@@ -403,10 +401,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
    * 从托盘长时间唤回时：当作重新开始，直接采用最新的第一页并回到顶部，
    * 不显示「有 N 篇新内容」；不出骨架屏。本地已读 / 收藏写入先落库再读。
    */
-  async function adoptLatest(tree?: FeedTree) {
-    ++feedsGeneration;
+  async function adoptLatest() {
     if (!active) return;
-    if (tree) applyFeeds(tree);
     if (!visible) {
       pendingSync = "restore-adopt";
       return;
@@ -416,7 +412,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     const gen = generation;
     await writes;
     let latest: FocusPage;
-    try { latest = await focusQuery(requestedCluster); } catch { return; }
+    try { latest = await readPage(requestedCluster); } catch { return; }
     if (!owns(gen) || pageGeneration !== gen || state.loading) return;
     pageGeneration = ++generation;
     moreRequest = null;
@@ -429,11 +425,11 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   async function toggleStar(id: number, starred: boolean) {
     const next = !starred;
     try {
-      await api.starArticle(id, next);
+      await articleStore.write(id, { starred: next }, () => api.starArticle(id, next));
       trackEvent(id, next ? "star" : "unstar");
       if (!active) return true;
-      if (state.page) publish({ page: applyStarToFocusPage(state.page, id, next) });
-      if (state.page?.list_scope === "starred" || (next && !state.page?.articles.some((row) => row.row_kind === 0 && row.id === id))) await reload();
+      // 收藏范围的重读在文章状态的订阅回调里；其他范围收藏了列表外的一篇时重读本列表。
+      if (next && state.page?.list_scope !== "starred" && !state.page?.articles.some((row) => row.row_kind === 0 && row.id === id)) await reload();
       notify({ message: i18n.t(next ? "session.starred" : "session.unstarred", { ns: "focus" }) });
       return true;
     } catch (err) {
@@ -442,12 +438,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     }
   }
 
+  /** 已在宿主落库的单篇已读变化（阅读器打开、改回未读）记入文章状态；各列表经订阅合并。 */
   function setRead(id: number, read: boolean) {
-    if (read) revealSpotCheck(id, true);
-    const page = state.page;
-    if (page?.articles.some((row) => row.id === id && row.read !== read)) {
-      publish({ page: { ...page, articles: page.articles.map((row) => row.id === id ? { ...row, read } : row) } });
-    }
+    articleStore.set(id, { read });
   }
 
   async function markAllRead() {
@@ -458,10 +451,11 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       const ids = await api.markScopeRead(feedScope || "all");
       if (!active) return;
       if (!ids.length) { notify({ message: i18n.t("session.noUnread", { ns: "focus" }) }); return; }
+      articleStore.setMany(ids, { read: true });
       options?.onMarked?.();
       await reload();
       notify({ message: i18n.t("session.marked", { ns: "focus", count: ids.length }), actionLabel: i18n.t("session.undo", { ns: "focus" }), onAction: () => {
-        void api.unmarkRead(ids).then(() => reload()).catch((err) => notify({ message: formatNotice(i18n.t("session.undoFailed", { ns: "focus" }), err) }));
+        void api.unmarkRead(ids).then(() => { articleStore.setMany(ids, { read: false }); return reload(); }).catch((err) => notify({ message: formatNotice(i18n.t("session.undoFailed", { ns: "focus" }), err) }));
       } });
     } catch (err) { if (active) notify({ message: formatNotice(i18n.t("session.markFailed", { ns: "focus" }), err) }); }
   }
@@ -480,10 +474,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     if (!owns(gen)) return;
     if (!ids.length) { notify({ message: i18n.t("session.groupAlreadyRead", { ns: "focus" }) }); return; }
     options?.onMarked?.();
-    const marked = new Set(ids);
-    const page = state.page;
-    if (page?.list_scope === "unread") await reload();
-    else if (page) publish({ page: { ...page, articles: page.articles.map((row) => row.row_kind === 0 && marked.has(row.id) ? { ...row, read: true } : row) } });
+    articleStore.setMany(ids, { read: true });
+    if (state.page?.list_scope === "unread") await reload();
     notify({ message: i18n.t("session.groupMarked", { ns: "focus", count: ids.length }) });
   }
 
@@ -502,7 +494,10 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
         return running ? { run_id: snapshot.run_id, operation_id: running.id } : null;
       }, controller.signal, () => { if (active && refreshController === controller) publish({ refreshing: true }); });
       if (!active || !result || refreshController !== controller) return;
-      const problem = refreshProblem(result, state.feeds);
+      // 点名失败源时才读订阅树（查询缓存里通常已有）；读不到就用编号。
+      const feeds = result.failed_feeds.length ? await readFeeds().then(flattenFeeds, () => []) : [];
+      if (!active || refreshController !== controller) return;
+      const problem = refreshProblem(result, feeds);
       if (problem) notify({ message: problem, actionLabel: i18n.t("session.retry", { ns: "focus" }), onAction: () => void refresh() });
     } catch (err) {
       if (active && !controller.signal.aborted && !resume) notify({ message: formatNotice(i18n.t("session.refreshFailed", { ns: "focus" }), err), actionLabel: i18n.t("session.retry", { ns: "focus" }), onAction: () => void refresh() });
@@ -554,15 +549,20 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     getSnapshot: () => state,
     getRanking: () => state.page?.ranking ?? FALLBACK_RANKING,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    start() { active = true; publish({ refreshing: false }); void reload(); void reloadFeeds(); if (isTauri() && !options?.scope) void refreshCurrent(true); },
-    stop() { dislikes.commitAll(); active = false; pendingSync = null; refreshController?.abort(); ++generation; ++feedsGeneration; moreRequest = null; },
+    start() {
+      active = true;
+      detachArticles?.();
+      detachArticles = articleStore.subscribe(articlesChanged);
+      publish({ refreshing: false }); void reload(); if (isTauri() && !options?.scope) void refreshCurrent(true);
+    },
+    stop() { dislikes.commitAll(); active = false; pendingSync = null; refreshController?.abort(); ++generation; moreRequest = null; detachArticles?.(); detachArticles = undefined; },
     setVisible(on: boolean) {
       visible = on;
       if (!on || !active || !pendingSync) return;
       const mode = pendingSync;
       pendingSync = null;
       if (mode === "restore-adopt") void adoptLatest();
-      else void backgroundChanged(undefined, { autoAdopt: mode === "background" });
+      else void backgroundChanged({ autoAdopt: mode === "background" });
     },
     /** 卡片上的点踩操作：原地虚化、可撤销，到时换成下一条候选。 */
     dislike(row: ArticleView, write: RatingWrite) {
@@ -571,7 +571,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       return dislikes.start(row, write);
     },
     dislikeAction: (id: number, action: DislikeAction) => dislikes.act(id, action),
-    reload, reloadFeeds, feedsChanged, backgroundChanged, adoptLatest, loadMore, toggleStar, setRead, markAllRead, markGroupRead, refresh, revealSpotCheck, decideSpotCheck,
+    reload, feedsChanged, backgroundChanged, adoptLatest, loadMore, toggleStar, setRead, markAllRead, markGroupRead, refresh, revealSpotCheck, decideSpotCheck,
     startBrowsing, showNew: () => adoptPending(true),
     setVisibleEnd(index: number) { visibleEnd = index; },
     bindViewport(readTop: () => number, resetTop: () => void) {
@@ -603,7 +603,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       const clusterId = id;
       return (async () => {
         try {
-          const members = (await (feedScope ? api.focusClusterMembers(clusterId, feedScope) : api.focusClusterMembers(clusterId))).filter((row) => row.row_kind === 0);
+          const members = (await articleStore.sync(() => feedScope ? api.focusClusterMembers(clusterId, feedScope) : api.focusClusterMembers(clusterId),
+            (rows) => rows, ROW_FIELDS)).filter((row) => row.row_kind === 0);
           if (!owns(gen) || ticket !== expandTicket || !state.page || members.length === 0) return;
           let base = state.page.articles;
           const previous = state.expandedCluster;
@@ -643,20 +644,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       publish({ page: { ...page, articles: page.articles.map((row) => row.row_kind === 1 && row.cluster_id === clusterId ? { ...row, cluster_fresh: undefined } : row) } });
     },
     findArticle: (id: number): ArticleView | undefined => state.page?.articles.find((row) => row.row_kind === 0 && row.id === id),
-    /** 评分变了（赞、踩、撤销、取消赞）：就地改卡片上的标记，不重读列表。`0` 表示没有评分。 */
-    setFeedback(id: number, feedback: number) {
-      const page = state.page;
-      const value = feedback || undefined;
-      if (page?.articles.some((row) => row.row_kind === 0 && row.id === id && row.feedback !== value)) {
-        publish({ page: { ...page, articles: page.articles.map((row) => row.row_kind === 0 && row.id === id ? { ...row, feedback: value } : row) } });
-      }
-    },
-    setStarred(id: number, starred: boolean) {
-      const page = state.page;
-      if (page?.articles.some((row) => row.id === id && row.starred !== starred)) {
-        publish({ page: { ...page, articles: page.articles.map((row) => row.id === id ? { ...row, starred } : row) } });
-      }
-    },
+    /** 评分变了（赞、踩、撤销、取消赞）：记入文章状态，卡片上的标记随之改，不重读列表。`0` 表示没有评分。 */
+    setFeedback: (id: number, feedback: number) => articleStore.set(id, { feedback }),
+    setStarred: (id: number, starred: boolean) => articleStore.set(id, { starred }),
     /** 换栏目范围：重载首页。未启动时只记下范围，等 start 再读。 */
     setFeedScope(next: string) {
       const normalized = next && next !== "all" ? next : "";

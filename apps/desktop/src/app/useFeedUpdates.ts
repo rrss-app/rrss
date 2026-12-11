@@ -74,22 +74,22 @@ export function useFeedUpdates(queries: QueryClient, focus: FocusSession, column
       pendingMode = null;
       running = true;
       try {
-        // Cancel older IPC snapshots before rereading; no settings-wide invalidation.
+        // Cancel older IPC snapshots before rereading; no settings-wide invalidation. Lists read the tree from this cache.
         await queries.cancelQueries({ queryKey: feedKeys.tree, exact: true });
         await queries.invalidateQueries({ queryKey: feedKeys.tree, exact: true, refetchType: "none" });
-        const tree = await queries.fetchQuery(feedQueryOptions());
+        await queries.fetchQuery(feedQueryOptions());
         if (disposed) return;
         if (mode === "restore-adopt") {
           await Promise.all([
-            focus.adoptLatest(tree), feeds.invalidate(),
-            latest.current.columnOpen ? column.adoptLatest(tree) : undefined,
+            focus.adoptLatest(), feeds.invalidate(),
+            latest.current.columnOpen ? column.adoptLatest() : undefined,
           ]);
         } else {
           const autoAdopt = mode === "background";
           // Background data changes keep the focus viewport; short tray restores surface the top banner without jumping.
           await Promise.all([
-            focus.backgroundChanged(tree, { autoAdopt }), feeds.invalidate(),
-            latest.current.columnOpen ? column.backgroundChanged(tree, { autoAdopt }) : undefined,
+            focus.backgroundChanged({ autoAdopt }), feeds.invalidate(),
+            latest.current.columnOpen ? column.backgroundChanged({ autoAdopt }) : undefined,
           ]);
         }
       } catch {

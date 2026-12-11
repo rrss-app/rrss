@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api, type ArticleView, type FeedCountsView, type FeedsCursor, type FeedsPage } from "../../lib/api";
+import { articleState, type ArticleChange, type ArticleState, type RowField } from "../../lib/articleState";
 import { formatNotice } from "../../lib/notice";
 import { i18n } from "../../i18n";
 
@@ -30,10 +31,12 @@ type CachedView = Pick<FeedsSnapshot, "articles" | "hasMore" | "nextCursor" | "h
 /** 最近看过的范围数；每个只存已加载的行和滚动位置。 */
 const CACHE_LIMIT = 12;
 const viewKey = (scope: string, listScope: string) => `${scope}\n${listScope}`;
+const ROW_FIELDS: readonly RowField[] = ["read", "starred"];
 
 /** 订阅域的唯一快照。切走不销毁；迟到响应按代次丢弃。
- * 换范围时先显示该范围的缓存（行与滚动位置），同时重取首页核对：首页没变就保留已续的页，变了才整体替换并回到顶部。 */
-export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
+ * 换范围时先显示该范围的缓存（行与滚动位置），同时重取首页核对：首页没变就保留已续的页，变了才整体替换并回到顶部。
+ * 行上的已读、收藏读快照时合并文章状态，缓存的范围切回来时也是最新的。 */
+export function createFeedsSession(notify: (notice: FeedsNotice) => void, articleStore: ArticleState = articleState) {
   let state: FeedsSnapshot = { ...EMPTY, articles: [] };
   const cache = new Map<string, CachedView>();
   let scrollTop = 0;
@@ -51,6 +54,13 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
     listeners.forEach((listener) => listener());
   };
   const current = (gen: number) => gen === generation;
+  const snapshot = () => {
+    const rows = articleStore.mergeRows(state.articles, ROW_FIELDS);
+    if (rows !== state.articles) state = { ...state, articles: rows };
+    return state;
+  };
+  const readPage = (scope: string, listScope: string, cursor: FeedsCursor | null) =>
+    articleStore.sync(() => api.feedsPage(scope, listScope, cursor), (page) => page.articles, ROW_FIELDS);
 
   function persist(id: "feeds_scope" | "feeds_list_scope", value: string) {
     const gen = generation;
@@ -94,7 +104,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
     const scope = state.scope;
     const listScope = state.listScope;
     try {
-      const page: FeedsPage = await api.feedsPage(scope, listScope, null);
+      const page: FeedsPage = await readPage(scope, listScope, null);
       if (!current(gen)) return;
       if (page.scope !== scope) persist("feeds_scope", page.scope);
       const shown = state.articles;
@@ -163,7 +173,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
     publish({ loadingMore: true, moreError: "" });
     const request = (async () => {
       try {
-        const page = await api.feedsPage(scope, listScope, cursor);
+        const page = await readPage(scope, listScope, cursor);
         if (!current(gen)) return;
         const seen = new Set(state.articles.map((row) => row.id));
         publish({
@@ -211,36 +221,24 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
     const gen = generation;
     const scope = state.scope;
     try {
-      const ids = new Set(await api.markScopeRead(scope));
+      articleStore.setMany(await api.markScopeRead(scope), { read: true });
       if (!current(gen)) return;
-      patchCached((row) => ids.has(row.id) ? { ...row, read: true } : row);
-      publish({ articles: state.articles.map((row) => ids.has(row.id) ? { ...row, read: true } : row) });
       await loadCounts(gen);
     } catch (err) {
       if (current(gen)) notify({ message: formatNotice(i18n.t("session.markReadFailed", { ns: "feeds" }), err) });
     }
   }
 
-  /** 已读、收藏在所有缓存的范围里同步，切回去时不显示旧状态。 */
-  const patchCached = (update: (row: ArticleView) => ArticleView) => {
-    for (const view of cache.values()) view.articles = view.articles.map(update);
-  };
-  const patchRow = (id: number, patch: Partial<ArticleView>, differs: (row: ArticleView) => boolean) => {
-    patchCached((row) => row.id === id ? { ...row, ...patch } : row);
-    if (state.articles.some((row) => row.id === id && differs(row))) {
-      publish({ articles: state.articles.map((row) => row.id === id ? { ...row, ...patch } : row) });
-    }
-  };
+  /** 阅读器打开 / 改回未读、收藏后记入文章状态；真正的写入由阅读器现有流程负责。 */
+  const setRead = (id: number, read: boolean) => articleStore.set(id, { read });
+  const setStarred = (id: number, starred: boolean) => articleStore.set(id, { starred });
 
-  /** 阅读器打开 / 改回未读后的本地回写；真正的写入由阅读器现有流程负责。 */
-  function setRead(id: number, read: boolean) {
-    const gen = generation;
-    patchRow(id, { read }, (row) => row.read !== read);
-    return loadCounts(gen);
-  }
-
-  function setStarred(id: number, starred: boolean) {
-    patchRow(id, { starred }, (row) => row.starred !== starred);
+  /** 文章状态的订阅回调：有人看着本快照时才挂上。行在读快照时合并；单篇已读变了刷新未读数（隐藏时也刷，侧栏要用）。 */
+  let detachArticles: (() => void) | undefined;
+  function articlesChanged(changes: readonly ArticleChange[]) {
+    const before = state;
+    if (snapshot() !== before) listeners.forEach((listener) => listener());
+    if (changes.some((change) => change.kind === "write" && change.patch.read !== undefined)) void loadCounts(generation);
   }
 
   function start() {
@@ -250,8 +248,17 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void) {
   }
 
   return {
-    getSnapshot: () => state,
-    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    getSnapshot: snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      detachArticles ??= articleStore.subscribe(articlesChanged);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size) return;
+        detachArticles?.();
+        detachArticles = undefined;
+      };
+    },
     start, setScope, setListScope, loadMore, refresh, markScopeRead, setRead, setStarred,
     /** 列表滚动时上报位置，换走时连同已加载的行一起缓存。 */
     noteScroll: (top: number) => { scrollTop = top; },

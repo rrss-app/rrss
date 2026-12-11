@@ -1,4 +1,5 @@
 import type { SearchScope } from "../../lib/api";
+import type { RowField } from "../../lib/articleState";
 
 export type SearchTime = "any" | "today" | "7d" | "30d";
 
@@ -9,6 +10,9 @@ export const DEFAULT_FILTERS: SearchFilters = { scope: "all", feedIds: [], time:
 
 /** 浮层一次取的结果数；列表与预览各自滚动，不分页。 */
 export const SEARCH_LIMIT = 50;
+
+/** 结果行与预览显示、并随结果校正的文章状态字段。 */
+export const SEARCH_ROW_FIELDS: readonly RowField[] = ["read", "starred"];
 
 export const SCOPES: SearchScope[] = ["all", "unread", "starred"];
 
