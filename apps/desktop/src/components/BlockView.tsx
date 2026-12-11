@@ -498,7 +498,8 @@ function ImageFallback({ alt, src, error, loading, articleId, onMediaRef }: {
 
 /**
  * 宿主给出真实宽高时写进属性：浏览器在解码前就按这个比例占位，正文高度不随图片加载变化。
- * 已预热（解码好）的图片挂上就显示；还要读盘解码的到了再淡入，不从空白一下跳出来。
+ * 启用 `loading="lazy"` 与 `decoding="async"`（放在 `src` 前），屏外图片不提前解码；
+ * 浏览器缓存已解码的挂上直接显示，否则加载完成后淡入，不从空白一下跳出来。
  */
 function CachedImage({ src, alt, fallback, width, height }: { src: string; alt: string; fallback: string; width?: number | null; height?: number | null }) {
   const { t } = useTranslation("reader");
@@ -507,7 +508,7 @@ function CachedImage({ src, alt, fallback, width, height }: { src: string; alt: 
   const image = useRef<HTMLImageElement>(null);
   useLayoutEffect(() => {
     setFailed(false);
-    // 绘制前判断：预热过的图片此刻已完成解码，直接显示，不走淡入。
+    // 绘制前判断：浏览器缓存里已解码完成的图片直接显示，不走淡入。
     const node = image.current;
     setLoaded(!!node && node.complete && node.naturalWidth > 0);
   }, [src]);
@@ -519,6 +520,8 @@ function CachedImage({ src, alt, fallback, width, height }: { src: string; alt: 
       ref={image}
       className="reader-img"
       data-loaded={loaded ? "true" : "false"}
+      loading="lazy"
+      decoding="async"
       src={src}
       alt={alt}
       width={width ?? undefined}

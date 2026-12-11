@@ -9,7 +9,6 @@ import { articleState, type ArticleChange, type ArticleState, type RowField } fr
 import { parseDocument } from "../../lib/blockIr";
 import { formatError } from "../../lib/errors";
 import { feedKeys } from "../../lib/feedQuery";
-import { warmImages } from "../../lib/imageWarm";
 import { formatNotice } from "../../lib/notice";
 import { isTauri } from "../../lib/preview";
 import { openOriginal, trackEvent } from "../../lib/signals";
@@ -134,8 +133,6 @@ export const relatedKey = (articleId: number) => ["related_articles", articleId,
 const PREFETCH_DELAY_MS = 400;
 /** 打开超过这么久还没有正文时推入叠层显示骨架。 */
 const LATE_OPEN_MS = 250;
-/** 预热只取前几张已缓存到本地的图片：首屏和紧随其后的最要紧，整篇都解码太占内存。 */
-const mediaHrefs = (view: ReaderView) => view.media.map((media) => media.href).filter(Boolean).slice(0, 6);
 /** 一次打开的身份：同一篇换了正文版本也算新的一次。 */
 export const readerKey = (view?: ReaderView | null) => (view ? `${view.id}:${view.source_hash}` : "");
 
@@ -726,20 +723,14 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     return true;
   }
 
-  /** 正文显示后再备下一篇：取只读快照并预热两篇的前几张本地图片，按 J / K 切换时图片直接出现。 */
+  /** 正文显示后再备下一篇：取只读快照，按 J / K 切换时立刻显示正文（不离屏预热解码图片）。 */
   function prefetch(shownId: number | undefined, nextId: number | undefined) {
-    const cur = state.session;
-    if (shownId === undefined || !cur) return;
-    warmImages(mediaHrefs(cur.view));
-    if (nextId === undefined || cache.has(nextId)) return;
-    const ready = prefetched.get(nextId);
-    if (ready) { warmImages(mediaHrefs(ready)); return; }
+    if (shownId === undefined || !state.session || nextId === undefined || cache.has(nextId) || prefetched.has(nextId)) return;
     const timer = window.setTimeout(() => {
       void api.reader(nextId).then((view) => {
         prefetched.set(nextId, view);
         // 只留最近两篇，快速翻页时不堆积。
         for (const id of prefetched.keys()) if (prefetched.size > 2) prefetched.delete(id);
-        warmImages(mediaHrefs(view));
       }, () => {});
     }, PREFETCH_DELAY_MS);
     return () => window.clearTimeout(timer);

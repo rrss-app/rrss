@@ -594,4 +594,45 @@ describe("embeds", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("renders cached images with lazy loading, async decoding, optional dimensions, and local-only fade/fallback", () => {
+    const doc = {
+      v: 1,
+      blocks: [
+        { t: "img", src: "https://cdn.example/photo.jpg", alt: "Photo" },
+        { t: "img", src: "https://cdn.example/diagram.svg", alt: "Diagram" },
+      ],
+    };
+    const { host, unmount } = mount(
+      <BlockView
+        document={doc}
+        media={[
+          { src: "https://cdn.example/photo.jpg", href: "rrss://localhost/media/10", width: 1200, height: 800, error: "" },
+          { src: "https://cdn.example/diagram.svg", href: "rrss://localhost/media/11", width: null, height: null, error: "" },
+        ]}
+      />,
+    );
+    const images = [...host.querySelectorAll<HTMLImageElement>("img.reader-img")];
+    expect(images).toHaveLength(2);
+    const [photo, svg] = images;
+    expect(photo.getAttribute("loading")).toBe("lazy");
+    expect(photo.getAttribute("decoding")).toBe("async");
+    expect(photo.getAttribute("src")).toBe("rrss://localhost/media/10");
+    expect(photo.getAttribute("width")).toBe("1200");
+    expect(photo.getAttribute("height")).toBe("800");
+    expect(photo.dataset.loaded).toBe("false");
+    act(() => { photo.dispatchEvent(new Event("load")); });
+    expect(photo.dataset.loaded).toBe("true");
+
+    // Unsized image (e.g. SVG) omits width/height attributes, keeps lazy/async, and degrades without touching remote URLs on error.
+    expect(svg.getAttribute("loading")).toBe("lazy");
+    expect(svg.getAttribute("decoding")).toBe("async");
+    expect(svg.getAttribute("src")).toBe("rrss://localhost/media/11");
+    expect(svg.hasAttribute("width")).toBe(false);
+    expect(svg.hasAttribute("height")).toBe(false);
+    act(() => { svg.dispatchEvent(new Event("error")); });
+    expect(host.querySelectorAll("img.reader-img")).toHaveLength(1);
+    expect(host.textContent).not.toContain("cdn.example");
+    unmount();
+  });
 });

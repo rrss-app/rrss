@@ -14,7 +14,6 @@ vi.mock("./api", async () => {
 });
 
 import { pageShown, resetPresenceForTest, setWindowPresenceForTest, startPresence, subscribePresence, windowPresence } from "./presence";
-import { clearWarmedImages, warmImages, warmedImageCount } from "./imageWarm";
 
 describe("presence", () => {
   let visibility: DocumentVisibilityState = "visible";
@@ -119,21 +118,5 @@ describe("presence", () => {
     expect(audioPause).toHaveBeenCalledTimes(1);
     expect(videoPause).toHaveBeenCalledTimes(1);
     expect(idlePause).not.toHaveBeenCalled();
-  });
-
-  it("releases warmed reader image references when entering tray", () => {
-    clearWarmedImages();
-    warmImages(["rrss://media/1", "rrss://media/2"]);
-    expect(warmedImageCount()).toBe(2);
-
-    setWindowPresenceForTest("minimized");
-    expect(warmedImageCount()).toBe(2);
-
-    setWindowPresenceForTest("tray");
-    expect(warmedImageCount()).toBe(0);
-
-    // Requests arriving while already in tray are ignored until shown again.
-    warmImages(["rrss://media/3"]);
-    expect(warmedImageCount()).toBe(0);
   });
 });
