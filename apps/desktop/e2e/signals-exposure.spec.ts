@@ -18,6 +18,9 @@ test("focus records only sustained visible articles, with article positions and 
   await page.goto("/");
   const focus = page.locator(".focus");
   await expect(focus.getByRole("article").first()).toBeVisible();
+  // 首条提示与噪声源横幅各走自己的请求，可能晚于首张卡片出现、把列表下推；等它们就位再量可见行。
+  await expect(focus.getByTestId("focus-first-tip")).toBeVisible();
+  await expect(focus.locator(".focus-banners")).toBeVisible();
   const visibleIndices = await focus.locator(".scroll").evaluate(root => {
     const viewport = root.getBoundingClientRect();
     return [...root.querySelectorAll<HTMLElement>(".article-list > [data-index]")].filter(row => {

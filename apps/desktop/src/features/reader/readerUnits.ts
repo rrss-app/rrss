@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { WebVerifyStateEvent } from "../../bindings";
 import type { ArticleState } from "../../lib/articleState";
-import { createReaderDrawer, type ReaderDrawer } from "./readerDrawer";
+import { createReaderDrawer, type ReaderDrawer } from "./readerDrawerUnit";
 import type { ReaderOpenOptions } from "./readerNavigation";
 import { createReaderSearch, type ReaderSearch } from "./readerSearch";
 import { createReaderSession, type ReaderPorts, type ReaderReturnPoint, type ReaderSession } from "./readerSession";

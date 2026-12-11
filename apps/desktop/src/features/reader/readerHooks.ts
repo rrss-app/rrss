@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { isTypingTarget } from "../../lib/shortcuts";
-import { readerDrawerKey } from "./readerDrawer";
+import { readerDrawerKey } from "./readerDrawerUnit";
 import { scrollReaderToTop } from "./readerDom";
 import { searchOf } from "./readerNavigation";
 import type { ReaderUnits } from "./readerUnits";

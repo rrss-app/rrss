@@ -7,7 +7,7 @@ import { Icon } from "../../components/Icon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { Segmented } from "../../components/Segmented";
 import { ThumbIcon } from "../../components/ThumbIcon";
-import { readerDrawerKey } from "./readerDrawer";
+import { readerDrawerKey } from "./readerDrawerUnit";
 import { useReaderDrawer, useReaderSession } from "./readerHooks";
 import type { ReaderUnits } from "./readerUnits";
 
