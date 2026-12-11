@@ -4,7 +4,8 @@ import { classifyEmbed } from "../../components/embedUrl";
 import type { EmbedCoverView, FulltextError, ReadSessionEndedBy, ReadSessionVia, WebVerifyStateEvent } from "../../bindings";
 import { i18n } from "../../i18n";
 import { api, type ArticleView, type CitationView, type MediaRef, type ReaderView, type RelatedArticleView } from "../../lib/api";
-import { createArticleWriteOrder } from "../../lib/articleWriteOrder";
+import { starArticle } from "../../lib/articleActions";
+import { articleState, type ArticleChange, type ArticleState, type RowField } from "../../lib/articleState";
 import { parseDocument } from "../../lib/blockIr";
 import { formatError } from "../../lib/errors";
 import { feedKeys } from "../../lib/feedQuery";
@@ -61,10 +62,8 @@ export type ReaderPorts = {
   onExit?: (exit: ReaderExit) => void;
   onClosed?: (closed: ReaderClosed) => void;
   onReading?: (articleId: number | null) => void;
-  onReadChange: (id: number, read: boolean) => void;
-  onToggleStar: (id: number, starred: boolean) => Promise<boolean>;
-  onRate: (article: ArticleView, up: boolean, changed?: (feedback: number) => void) => void | Promise<boolean>;
-  onDislike?: (article: ArticleView) => void | Promise<boolean>;
+  /** 阅读工具与文末的赞 / 踩：交给评分流程（可撤销的提示与规则建议），评分经文章状态写入。 */
+  onRate: (article: ArticleView, up: boolean) => void;
   onCite: (chip: CitationView) => void;
   onOpenUrl?: (href: string) => void;
   onShowFeed?: (feedId: number) => void;
@@ -163,6 +162,9 @@ function needsEmbedCovers(view: ReaderView): boolean {
   });
 }
 
+/** 阅读视图上随文章状态的字段；已读不在视图上，收录在入口上。 */
+const READER_FIELDS: readonly RowField[] = ["starred", "feedback"];
+
 /** 列表里找不到这篇时按阅读视图拼出评分要用的行。 */
 function articleRow(view: ReaderView, rows: ArticleView[]): ArticleView {
   return rows.find((article) => article.row_kind === 0 && article.id === view.id) ?? {
@@ -177,11 +179,12 @@ const INITIAL: ReaderSessionState = { session: null, opening: null, failure: nul
 /**
  * 阅读会话控制器：请求票据、当前这一页（正文、入口与返回栈）、打开 / 恢复 / 返回，以及对当前文章的操作。
  * 迟到结果按票据作废；抽屉与搜索命中只在打开、换页与恢复的那一刻经 `links` 通知。
+ * 已读、收藏、评分与收录直接经文章状态写入，并订阅它：别处（列表、训练条的撤销）改了同一篇，
+ * 当前页、返回栈与阅读缓存随之一致；显示与读回的快照也合并已知状态。
  */
-export function createReaderSession(host: () => ReaderPorts, links: ReaderSessionLinks, client: QueryClient) {
+export function createReaderSession(host: () => ReaderPorts, links: ReaderSessionLinks, client: QueryClient, articles: ArticleState = articleState) {
   const requests = createReaderRequestTracker();
   const cache = createReaderCache();
-  const readOrder = createArticleWriteOrder();
   const returns = createReaderNavigation<Session>();
   /** 预取的下一篇：只读快照（不标已读），打开时当作缓存先显示，再由打开结果核对。 */
   const prefetched = new Map<number, ReaderView>();
@@ -235,10 +238,40 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
   };
   const nav = () => { const ports = host().nav; return ports.getCurrent?.() ?? ports; };
 
+  /** 合并文章状态里已知的收藏与评分；没有差别时原样返回。 */
+  function withKnown(view: ReaderView): ReaderView {
+    const known = articles.get(view.id);
+    const starred = known.starred ?? view.starred;
+    const feedback = known.feedback ?? view.feedback;
+    return starred === view.starred && feedback === view.feedback ? view : { ...view, starred, feedback };
+  }
+
+  /** 已收录的网页文章不再是临时文章；没有变化时原样返回。 */
+  function withCollected(page: Session): Session {
+    const info = page.entry.kind === "web" ? page.entry.web.info : undefined;
+    if (page.entry.kind !== "web" || !info?.temporary || !articles.get(page.view.id).collected) return page;
+    return { ...page, entry: { ...page.entry, web: { ...page.entry.web, info: { ...info, temporary: false } } } };
+  }
+
+  /** 文章状态变了（本阅读器或别处写入、读回校正）：当前页、返回栈与阅读缓存跟着改。 */
+  function articlesChanged(changes: readonly ArticleChange[]) {
+    for (const { id, patch } of changes) {
+      if (patch.starred !== undefined || patch.feedback !== undefined) {
+        cache.update(id, withKnown);
+        const cur = state.session;
+        if (cur?.view.id === id && withKnown(cur.view) !== cur.view) setView(id, (view) => view);
+      }
+      if (patch.collected) {
+        returns.map(withCollected);
+        if (state.session) setSession(withCollected(state.session));
+      }
+    }
+  }
+
   function setView(articleId: number, update: (cur: ReaderView) => ReaderView) {
     const cur = state.session;
     if (!cur || cur.view.id !== articleId) return;
-    const view = update(cur.view);
+    const view = withKnown(update(cur.view));
     if (requests.owns(cur.ticket) && !view.source_hash.startsWith(PREVIEW_SOURCE)) cache.write(view, cur.ticket);
     // 引用锚点只用于这次打开；正文换版后按现有位置规则从顶部开始。
     set({ session: { ...cur, view, anchor: view.source_hash === cur.view.source_hash ? cur.anchor : undefined } });
@@ -262,7 +295,7 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     const same = state.session?.view.id === view.id ? state.session.entry : undefined;
     const search = options?.search ? links.searchFor(ticket, options.search) : undefined;
     const entry = readerEntry(options, { web, search, same, restored: restored?.entry });
-    const next: Session = { ticket, view, openedAt, readingVia: restored?.readingVia ?? inferReadingVia(options, host().listVia), anchor: options?.anchor, entry };
+    const next = withCollected({ ticket, view: withKnown(view), openedAt, readingVia: restored?.readingVia ?? inferReadingVia(options, host().listVia), anchor: options?.anchor, entry });
     set({ opening: null, mode: "original", auto: null, ops: {}, session: next });
     host().nav.setCurrent?.(entry.kind === "list" ? view.id : null);
     host().onRequestOpen();
@@ -340,10 +373,10 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     const search = opts?.search;
     if (search && search.bodyMatch && !search.blocks) links.fetchHits(ticket, id, search);
     try {
-      const r = cache.reconcile(await readOrder.open(id, () => api.openArticle(id)), ticket, cached);
+      // 打开动作成功后宿主已标已读，文章状态随之记下（即使响应已过期也不撤回，失败则不记）；
+      // 打开的结果是最新快照，校正这之前写下的收藏与评分。
+      const r = cache.reconcile(await articles.sync(() => articles.open(id, () => api.openArticle(id)), (view) => [view], READER_FIELDS), ticket, cached);
       trackEvent(id, "open");
-      // 打开动作成功后宿主已标已读；列表按原文 ID 同步，即使响应已过期也不撤回。失败则不同步。
-      host().onReadChange(id, true);
       if (!requests.owns(ticket)) return;
       const openedAt = Date.now();
       if (cached) {
@@ -492,23 +525,14 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     if (previous.entry.sourceReturn) links.restoreSource(select);
     host().finishReading("back");
     host().detachTranslation();
-    const next = { ...previous, ticket: requests.open(previous.view.id), openedAt: Date.now() };
+    // 返回栈上的页可能停留了一阵：换上文章状态里的最新收藏、评分与收录。
+    const next = withCollected({ ...previous, view: withKnown(previous.view), ticket: requests.open(previous.view.id), openedAt: Date.now() });
     set({ session: next, failure: null, opening: null, ops: {} });
     host().nav.setCurrent?.(next.entry.kind === "list" ? next.view.id : null);
   }
 
-  function markCollected(id: number) {
-    const update = (cur: Session): Session => cur.view.id === id && cur.entry.kind === "web" && cur.entry.web.info
-      ? { ...cur, entry: { ...cur.entry, web: { ...cur.entry.web, info: { ...cur.entry.web.info, temporary: false } } } } : cur;
-    returns.map(update);
-    if (state.session) setSession(update(state.session));
-  }
-
-  const collect = () => runOp("collect", async id => {
-    await api.collectArticle(id);
-    // 收录已提交，即使用户打开了下一张网页，返回记录也必须反映它。
-    markCollected(id);
-  }, () => {},
+  // 收录已提交就记入文章状态：即使用户打开了下一张网页，返回记录也经订阅反映它。
+  const collect = () => runOp("collect", id => articles.write(id, { collected: true }, () => api.collectArticle(id)), () => {},
     err => host().notify({ message: formatNotice(i18n.t("host.collectFailedPrefix", { ns: "reader" }), err) }));
 
   /** 返回一步：回到返回路径上的上一层；没有上一层时结束阅读，告诉根壳关闭后回哪里。 */
@@ -558,16 +582,22 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     } };
   }
 
-  /** 评分：踩（`dismiss`）只记反馈；其余经根壳评分，保存后在阅读视图里标出。 */
+  /**
+   * 评分：踩（`dismiss`：`x` 与篇目里的踩）只记一次踩，不弹规则建议，便于连续丢弃；
+   * 其余交给评分流程（可撤销的提示与规则建议）。阅读视图随文章状态标出。
+   */
   function rate(article: ArticleView, up: boolean, dismiss = false) {
-    const show = (feedback: number) => {
-      const update = (view: ReaderView) => ({ ...view, feedback });
-      cache.update(article.id, update);
-      setView(article.id, update);
-    };
-    const ports = host();
-    const result = dismiss && ports.onDislike ? ports.onDislike(article) : ports.onRate(article, up, show);
-    void result?.then(saved => { if (saved) show(up ? 1 : -1); });
+    if (dismiss) void dislike(article.id);
+    else host().onRate(article, up);
+  }
+
+  async function dislike(id: number) {
+    try {
+      await articles.write(id, { feedback: -1 }, () => api.rate(id, false));
+      trackEvent(id, "down");
+    } catch (err) {
+      host().notify({ message: formatNotice(i18n.t("notice.rateFailed", { ns: "shell" }), err) });
+    }
   }
 
   /** 阅读工具与文末的赞 / 踩：按这篇在列表里的那一行评分。 */
@@ -607,10 +637,7 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     const cur = state.session;
     if (!cur) return;
     const { id, starred } = cur.view;
-    if (await host().onToggleStar(id, starred)) {
-      cache.update(id, v => ({ ...v, starred: !starred }));
-      setView(id, v => ({ ...v, starred: !starred }));
-    }
+    await starArticle(id, !starred, host().notify, articles);
   }
 
   async function markUnread() {
@@ -618,8 +645,7 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     if (!cur) return;
     const id = cur.view.id;
     try {
-      await readOrder.write(id, () => api.markRead(id, false));
-      host().onReadChange(id, false);
+      await articles.write(id, { read: false }, () => api.markRead(id, false));
     } catch (err) {
       host().notify({ message: formatNotice(i18n.t("host.unreadFailedPrefix", { ns: "reader" }), err) });
     }
@@ -632,7 +658,7 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     const onCite = host().onCite;
     try {
       const chip = await api.citeArticle(id);
-      markCollected(id);
+      articles.set(id, { collected: true });
       onCite(chip);
       trackEvent(id, "cite");
     } catch {
@@ -647,7 +673,7 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     const onCite = host().onCite;
     try {
       const chip = await api.citeSelection(id, excerpt, blockId);
-      markCollected(id);
+      articles.set(id, { collected: true });
       onCite(chip);
       trackEvent(id, "cite");
     } catch {
@@ -752,7 +778,6 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     openRelated,
     reextract,
     collect,
-    markCollected,
     back,
     close,
     leave,
@@ -778,6 +803,8 @@ export function createReaderSession(host: () => ReaderPorts, links: ReaderSessio
     claimAuto,
     prefetch,
     remember,
+    /** 挂载期间订阅文章状态；返回取消订阅。 */
+    attach: () => articles.subscribe(articlesChanged),
     /** 阅读器关闭：在途的打开 / 工具结果都不再属于任何会话。 */
     reset() {
       requests.close();

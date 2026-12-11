@@ -14,13 +14,12 @@ import { useExposureTracker } from "../../lib/useExposureTracker";
 import { HiddenListDialog, HiddenMenuItem, type HiddenScope } from "./HiddenListDialog";
 import { ClusterSummary } from "./ClusterSummary";
 import { createClusterSummaries, useClusterSummaries } from "./clusterSummaries";
-import type { ArticleWriteOrder } from "../../lib/articleWriteOrder";
 import { FocusLedes, FocusWelcome, useOnboardingSettings } from "./FocusOnboarding";
 import { hasSavedPages, subscriptions, useFirstFetch } from "./onboarding";
 
 const NO_FEEDS: FeedView[] = [];
 
-export const FocusScreen = memo(function FocusScreen({ session, active, shortcuts, onOpen, onCite, onCiteGroup, onRate, ratings, onOpenDigest, onOpenSearch, onOpenFeed, onManageModels, notify, surface = "focus", column, onFeedsChanged, onConnectModel, onNetworkSettings, languageLine, feedsPaused = false, reopenChecklist = 0 }: {
+export const FocusScreen = memo(function FocusScreen({ session, active, shortcuts, onOpen, onCite, onCiteGroup, onRate, onOpenDigest, onOpenSearch, onOpenFeed, onManageModels, notify, surface = "focus", column, onFeedsChanged, onConnectModel, onNetworkSettings, languageLine, feedsPaused = false, reopenChecklist = 0 }: {
   session: FocusSession;
   active: boolean;
   shortcuts: boolean;
@@ -34,8 +33,6 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   onCiteGroup?: (citations: CitationView[]) => void;
   /** 赞与推荐详情下抽查卡的踩：交给外层的训练条。卡片上其余的踩由本域原地处理。 */
   onRate: (article: ArticleView, up: boolean) => void;
-  /** 评分写入顺序，与阅读器等其他评分入口共用。 */
-  ratings: ArticleWriteOrder;
   onOpenDigest: () => void;
   onOpenSearch: () => void;
   /** 卡片来源名：进入订阅模式并选中这个源。 */
@@ -182,7 +179,7 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
 
   const rate = (row: ArticleView, up: boolean) => {
     if (up || (row.spot_check && session.getRanking().show_details)) { onRate(row, up); return; }
-    void session.dislike(row, (request) => ratings.write(row.id, request));
+    void session.dislike(row);
   };
 
   const summarize = (clusterId: number) => {

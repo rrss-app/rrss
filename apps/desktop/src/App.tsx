@@ -7,7 +7,6 @@ import { api, onWindowCloseRequested, type ArticleView, type CitationView, type 
 import type { WebVerifyStateEvent } from "./bindings";
 import { WebLinksContext } from "./lib/webLinks";
 import { useWebLinks, WebSafetyWarning, WebWindowScene } from "./features/reader";
-import { trackEvent } from "./lib/signals";
 import { isTauri } from "./lib/preview";
 import { isMetaK, isTypingTarget } from "./lib/shortcuts";
 import { useModalFocus, type ModalLayerId } from "./lib/useModalFocus";
@@ -23,7 +22,7 @@ import { Icon } from "./components/Icon";
 import { MainViewFrame } from "./components/MainViewFrame";
 import { ChipBar } from "./settings/chips";
 import { formatNotice } from "./lib/notice";
-import { createArticleWriteOrder } from "./lib/articleWriteOrder";
+import { articleState } from "./lib/articleState";
 import { useLingering } from "./lib/motion";
 import { siteRulesKey, siteRulesOptions, siteRulesWriteKey } from "./settings/siteRulesQuery";
 import { rulesKeys, rulesQueryOptions } from "./settings/rulesQuery";
@@ -148,8 +147,6 @@ function DesktopShell() {
   // 阅读器正在读的那篇（经 onReading 推来）：从搜索打开的文章再唤出搜索时据此回选。
   const readingRef = useRef<number | null>(null);
   const trainingRef = useRef<FocusTrainingHandle>(null);
-  // 评分的所有写入方（训练条、阅读器 x / 篇目踩）共用一条按文章的写入顺序。
-  const [ratings] = useState(createArticleWriteOrder);
   const sidebarRef = useRef<SidebarHandle>(null);
   const digestContext = useRef("digest:0");
   const [digestThreadRevision, setDigestThreadRevision] = useState(0);
@@ -316,7 +313,8 @@ function DesktopShell() {
     prepareCitation: () => {
       if (!readerOpen.current && !readerCitationsRef.current.tray) readerCitationsRef.current.begin(conversationSource() ?? defaultCitationSource());
       const add = readerCitationsRef.current.captureAdd();
-      return chip => { readerRef.current?.markCollected(chip.article_id); add(chip); };
+      // 引用会收录网页文章：记入文章状态，阅读器的当前页与返回记录经订阅反映它。
+      return chip => { articleState.set(chip.article_id, { collected: true }); add(chip); };
     },
   });
   const openContentLink = webLinks.openContentLink;
@@ -351,14 +349,8 @@ function DesktopShell() {
     if (exit.threadId === 0 || exit.threadId === threadId) setView("chat");
     else selectChatLocation(exit.threadId);
   };
-  const rateArticle = useCallback((row: ArticleView, up: boolean, changed?: (feedback: number) => void) => trainingRef.current?.rate(row, up, changed), []);
-  // 两个焦点列表都可能显示这篇：评分标记一起改。
-  const syncFeedback = useCallback((id: number, feedback: number) => { focus.setFeedback(id, feedback); column.setFeedback(id, feedback); }, [focus, column]);
-  // 阅读器 `x` / 篇目里的踩只记反馈，不弹规则建议，便于连续丢弃；规则建议留给阅读工具和列表里的踩。
-  const dislikeArticle = useCallback(async (row: ArticleView) => {
-    try { await ratings.write(row.id, () => api.rate(row.id, false)); trackEvent(row.id, "down"); syncFeedback(row.id, -1); return true; }
-    catch (err) { setToast({ message: formatNotice(t("notice.rateFailed"), err) }); return false; }
-  }, [ratings, t, syncFeedback]);
+  // 评分流程在训练条里，评分经文章状态写入，各列表与阅读器随之更新。
+  const rateArticle = useCallback((row: ArticleView, up: boolean) => { void trainingRef.current?.rate(row, up); }, []);
   const addCitation = useCallback((citation: CitationView) => {
     drafts.addCitations(current.current.view === "digest" ? digestContext.current : drafts.threadContext(current.current.threadId), [citation]);
   }, [drafts]);
@@ -510,12 +502,12 @@ function DesktopShell() {
       columnId={columnId} onOpenColumn={openColumn} onColumnGone={onColumnGone} notify={setToast} />
     <main className="main" inert={trapBackground}>
       <FocusScreen session={focus} active={view === "focus"} shortcuts={view === "focus" && stack.length === 0 && !commandPaletteOpen && !pendingLeave}
-        onOpen={openFocusArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} ratings={ratings} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast}
+        onOpen={openFocusArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast}
         onFeedsChanged={feedsChanged} onConnectModel={openConnectModel} onNetworkSettings={openNetworkSettings} languageLine={<LanguageLine />}
         feedsPaused={feedsPaused} reopenChecklist={checklistReopen} />
       {columnId ? <FocusColumnScreen feeds={feedsSession} session={column} active={view === "column"} scope={columnId} name={columnTitle || t("column.fallbackName")}
         shortcuts={view === "column" && stack.length === 0 && !commandPaletteOpen && !pendingLeave}
-        onOpen={openColumnArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} ratings={ratings} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast} /> : null}
+        onOpen={openColumnArticle} onCite={addCitation} onCiteGroup={citeGroup} onRate={rateArticle} onOpenDigest={openDigest} onOpenSearch={openSearch} onOpenFeed={openFeedFromCard} onManageModels={managePool} notify={setToast} /> : null}
       {visited.has("feeds") ? <FeedsScreen session={feedsSession} active={view === "feeds"} onOpen={openFeedsArticle} onFetch={focus.refresh} onEditFeed={openFeedEdit} /> : null}
       {visited.has("digest") ? <DigestScreen active={view === "digest"} chat={chat} drafts={drafts} onContext={setDigestContext} discussionRevision={digestThreadRevision}
         topmost={stack.length === 0 && !commandPaletteOpen && !pendingLeave}
@@ -552,7 +544,7 @@ function DesktopShell() {
       onRequestOpen={() => open("reader")} onClose={overlays.closeTopWithoutGuard}
       // 阅读期间保留当前条目供上下篇定位；关闭后列表按交还的篇目定位、收起踩掉的行，返回未读列表时按宿主范围重读。
       onClosed={closed => void readerListOwner(readerListRef.current, { focus, column })?.readerClosed(closed.returnArticleId, closed.dismissedIds)}
-      onReading={id => { readingRef.current = id; }} onCite={readerCitations.add} citationTray={readerCitations.tray} onTrayEscape={readerCitations.escape} onContinueAsking={readerCitations.ask} onExit={leaveReader} notify={setToast} onRateArticle={rateArticle} onDislikeArticle={dislikeArticle} />
+      onReading={id => { readingRef.current = id; }} onCite={readerCitations.add} citationTray={readerCitations.tray} onTrayEscape={readerCitations.escape} onContinueAsking={readerCitations.ask} onExit={leaveReader} notify={setToast} onRate={rateArticle} />
     {stack.includes("settings") && <div className="overlay settings-overlay" style={layer("settings")} inert={top !== "settings" || commandPaletteOpen || !!pendingLeave}>
       <div ref={settingsRootRef} className="drawer settings settings-drawer" role="dialog" aria-modal={modalTop === "settings" && !commandPaletteOpen}
         aria-labelledby="settings-title" aria-describedby="settings-desc">
@@ -584,7 +576,7 @@ function DesktopShell() {
     {stack.includes("about") && <AboutOverlay onClose={closeTop} style={layer("about")}>
       <SetupChecklistReopen notify={setToast} onShown={() => { closeTop(); setView("focus"); setChecklistReopen((n) => n + 1); }} />
     </AboutOverlay>}
-    <FocusTraining ref={trainingRef} session={focus} ratings={ratings} onFeedback={syncFeedback} open={stack.includes("training")} style={layer("training")} onOpen={openTraining} onClose={closeTop} notify={setToast} />
+    <FocusTraining ref={trainingRef} session={focus} open={stack.includes("training")} style={layer("training")} onOpen={openTraining} onClose={closeTop} notify={setToast} />
     {stack.includes("confirm") && confirm && <ConfirmBar rootRef={confirmRootRef} inert={commandPaletteOpen} title={confirm.title} message={confirm.message}
       okLabel={confirm.okLabel} cancelLabel={confirm.cancelLabel} style={layer("confirm")}
       secondary={confirm.secondary && { label: confirm.secondary.label, onClick: () => { confirm.secondary!.onClick(); closeTop(); } }}

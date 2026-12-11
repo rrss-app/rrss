@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { WebVerifyStateEvent } from "../../bindings";
+import type { ArticleState } from "../../lib/articleState";
 import { createReaderDrawer, type ReaderDrawer } from "./readerDrawer";
 import type { ReaderOpenOptions } from "./readerNavigation";
 import { createReaderSearch, type ReaderSearch } from "./readerSearch";
@@ -7,14 +8,13 @@ import { createReaderSession, type ReaderPorts, type ReaderReturnPoint, type Rea
 
 /**
  * 根壳对阅读器的控制入口：打开（文章、网页链接、网页提取）、返回一步与关闭，
- * 以及引用与网页收录要用的返回点和收录标记。阅读器的状态经回调传出，不经句柄查询。
+ * 以及引用要用的返回点。阅读器的状态经回调传出，不经句柄查询；收录经文章状态传给阅读器。
  */
 export type ReaderHostHandle = {
   openArticle: (id: number, opts?: ReaderOpenOptions) => Promise<void>;
   openWebLink: (url: string) => Promise<void>;
   openExtracted: (event: WebVerifyStateEvent) => Promise<void>;
   back: () => boolean;
-  markCollected: (id: number) => void;
   close: () => void;
   captureReturn: (ancestor?: ReaderReturnPoint["entry"]) => ReaderReturnPoint | null;
 };
@@ -37,8 +37,8 @@ export type ReaderUnits = {
   handle: ReaderHostHandle;
 };
 
-/** 一个阅读器的三个单元：阅读会话控制器、篇目抽屉与搜索命中。 */
-export function createReaderUnits(client: QueryClient): ReaderUnits {
+/** 一个阅读器的三个单元：阅读会话控制器、篇目抽屉与搜索命中。`articles` 缺省是应用内唯一的文章状态，测试可另建实例注入。 */
+export function createReaderUnits(client: QueryClient, articles?: ArticleState): ReaderUnits {
   let ports: ReaderPorts | undefined;
   const host = () => {
     if (!ports) throw new Error("reader units used before connect");
@@ -56,7 +56,7 @@ export function createReaderUnits(client: QueryClient): ReaderUnits {
     restoreSource: id => drawer?.restoreSource(id),
     fetchHits: (ticket, id, open) => search?.fetch(ticket, id, open),
     searchFor: (ticket, open) => search!.sessionFor(ticket, open),
-  }, client);
+  }, client, articles);
   search = createReaderSearch(session);
   drawer = createReaderDrawer(session, search, host, client, () => body);
   const units: ReaderUnits = {
@@ -82,9 +82,11 @@ export function createReaderUnits(client: QueryClient): ReaderUnits {
       units.drawer.reset();
     },
     mount() {
+      const detach = session.attach();
       const stop = units.drawer.mount();
       return () => {
         stop();
+        detach();
         session.dispose();
       };
     },
@@ -93,7 +95,6 @@ export function createReaderUnits(client: QueryClient): ReaderUnits {
       openWebLink: url => session.openWebLink(url),
       openExtracted: event => session.openExtracted(event),
       back: () => session.back(),
-      markCollected: id => session.markCollected(id),
       close: () => session.close(),
       captureReturn: ancestor => session.captureReturn(ancestor),
     },

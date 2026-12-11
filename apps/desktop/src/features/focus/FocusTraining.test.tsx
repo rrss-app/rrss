@@ -5,7 +5,7 @@ import { focusRow } from "../../test/fixtures/reader";
 import { trainingFeaturesFixture } from "../../test/fixtures/settings";
 import { createReactHarness } from "../../test/react";
 import { deferred } from "../../test/deferred";
-import { createArticleWriteOrder } from "../../lib/articleWriteOrder";
+import { createArticleState } from "../../lib/articleState";
 import { FocusTraining, type FocusTrainingHandle } from "./FocusTraining";
 import type { FocusSession } from "./focusSession";
 
@@ -18,10 +18,12 @@ function setup() {
   vi.spyOn(api, "rate").mockImplementation(async (_id, up) => ({ up, previous: 0, previous_at: 0, suggested_rule_id: null }));
   vi.spyOn(api, "training").mockResolvedValue(trainingFeaturesFixture());
   const confirm = vi.spyOn(api, "confirmFeature").mockResolvedValue(0);
-  const onOpen = vi.fn(), onClose = vi.fn(), notify = vi.fn(), onFeedback = vi.fn();
+  const onOpen = vi.fn(), onClose = vi.fn(), notify = vi.fn();
+  const articles = createArticleState();
+  const feedback = () => articles.get(1).feedback;
   const ref = createRef<FocusTrainingHandle>();
-  const { host } = harness.mount(<FocusTraining ref={ref} session={session} ratings={createArticleWriteOrder()} onFeedback={onFeedback} open style={{}} onOpen={onOpen} onClose={onClose} notify={notify} />);
-  return { reload, confirm, onOpen, onClose, notify, onFeedback, ref, host };
+  const { host } = harness.mount(<FocusTraining ref={ref} session={session} articles={articles} open style={{}} onOpen={onOpen} onClose={onClose} notify={notify} />);
+  return { reload, confirm, onOpen, onClose, notify, feedback, ref, host };
 }
 
 it("serializes confirmation and refreshes only after a successful save, retaining failed suggestions", async () => {
@@ -50,18 +52,16 @@ it("serializes confirmation and refreshes only after a successful save, retainin
 });
 
 it("a like is kept quietly: undo restores the earlier rating, and rules open only on request", async () => {
-  const { ref, notify, reload, onOpen, onFeedback } = setup();
+  const { ref, notify, reload, onOpen, feedback } = setup();
   const undo = vi.spyOn(api, "undoRating").mockResolvedValue(undefined);
   vi.mocked(api.rate).mockResolvedValueOnce({ up: true, previous: -1, previous_at: 42, suggested_rule_id: null });
-  const changed = vi.fn();
-  await act(async () => { expect(await ref.current!.rate(focusRow(1, "甲文"), true, changed)).toBe(true); });
+  await act(async () => { expect(await ref.current!.rate(focusRow(1, "甲文"), true)).toBe(true); });
   expect(api.training).not.toHaveBeenCalled();
   expect(onOpen).not.toHaveBeenCalled();
-  expect(onFeedback).toHaveBeenLastCalledWith(1, 1);
+  expect(feedback()).toBe(1);
   await act(async () => { notify.mock.calls[0][0].onAction(); });
   expect(undo).toHaveBeenCalledWith(1, expect.objectContaining({ up: true, previous: -1, previous_at: 42 }));
-  expect(changed).toHaveBeenCalledWith(-1);
-  expect(onFeedback).toHaveBeenLastCalledWith(1, -1);
+  expect(feedback()).toBe(-1);
   // 赞不动列表，撤销也不重读。
   expect(reload).not.toHaveBeenCalled();
 
@@ -81,19 +81,17 @@ it("a like is kept quietly: undo restores the earlier rating, and rules open onl
 });
 
 it("liking a liked article removes the like instead of rating it again", async () => {
-  const { ref, notify, onFeedback } = setup();
+  const { ref, notify, feedback } = setup();
   const undo = vi.spyOn(api, "undoRating").mockResolvedValue(undefined);
-  const changed = vi.fn();
-  await act(async () => { expect(await ref.current!.rate({ ...focusRow(1, "甲文"), feedback: 1 }, true, changed)).toBe(false); });
+  await act(async () => { expect(await ref.current!.rate({ ...focusRow(1, "甲文"), feedback: 1 }, true)).toBe(false); });
   expect(api.rate).not.toHaveBeenCalled();
   expect(undo).toHaveBeenCalledWith(1, { up: true, previous: 0, previous_at: 0, suggested_rule_id: null });
-  expect(changed).toHaveBeenCalledWith(0);
-  expect(onFeedback).toHaveBeenCalledWith(1, 0);
+  expect(feedback()).toBe(0);
   expect(notify.mock.calls[0][0]).not.toHaveProperty("onAction");
 });
 
 it("submits a later rating of the same article only after the earlier one is stored", async () => {
-  const { ref } = setup();
+  const { ref, feedback } = setup();
   // 宿主可能反序完成：第一次评分等写锁，第二次立即写入；不串行时最终会是先点的赞。
   const stored = new Map<number, boolean>();
   const first = deferred<void>();
@@ -107,22 +105,23 @@ it("submits a later rating of the same article only after the earlier one is sto
   });
   await act(async () => { first.resolve(); await liked; await disliked; });
   expect(stored.get(1)).toBe(false);
+  expect(feedback()).toBe(-1);
 });
 
 it("a reader dislike offers undo instead of the training bar, and ranked rules only on request", async () => {
-  const { ref, host, notify, confirm, onOpen } = setup();
+  const { ref, host, notify, confirm, onOpen, feedback } = setup();
   const undo = vi.spyOn(api, "undoRating").mockResolvedValue(undefined);
   vi.spyOn(api, "ruleCandidates").mockResolvedValue([
     { dimension: "tag", pattern: "Deals", matched_30d: 3, read_30d: 0, caution: "none", best: true },
     { dimension: "author", pattern: "某某", matched_30d: 9, read_30d: 2, caution: "reads", best: false },
   ]);
-  const undone = vi.fn();
-  await act(async () => { expect(await ref.current!.rate(focusRow(1, "甲文"), false, undone)).toBe(true); });
+  await act(async () => { expect(await ref.current!.rate(focusRow(1, "甲文"), false)).toBe(true); });
+  expect(feedback()).toBe(-1);
   expect(api.training).not.toHaveBeenCalled();
   expect(onOpen).not.toHaveBeenCalled();
   await act(async () => { notify.mock.calls[0][0].onAction(); });
   expect(undo).toHaveBeenCalledWith(1, expect.objectContaining({ up: false }));
-  expect(undone).toHaveBeenCalledWith(0);
+  expect(feedback()).toBe(0);
 
   notify.mockClear();
   await act(async () => { await ref.current!.rate(focusRow(1, "甲文"), false); });

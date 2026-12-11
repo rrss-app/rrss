@@ -7,7 +7,7 @@ import { api } from "../../lib/api";
 import { focusRow, TWO_ARTICLE_PAGE } from "../../test/fixtures/reader";
 import { createReactHarness } from "../../test/react";
 import { clickText, pressKey } from "../../test/fixtures/shell";
-import { createArticleWriteOrder } from "../../lib/articleWriteOrder";
+import { articleState } from "../../lib/articleState";
 
 const harness = createReactHarness();
 afterEach(() => { harness.cleanup(); vi.restoreAllMocks(); });
@@ -29,7 +29,7 @@ it("owns keyboard navigation, resets it on equal-size scope changes and retains 
   function Screen() {
     const [active, setActive] = useState(true);
     return <><button onClick={() => setActive(!active)}>切页</button><FocusScreen session={session} active={active} shortcuts={active}
-      onOpen={onOpen} onCite={onCite} onRate={onRate} ratings={createArticleWriteOrder()} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} /></>;
+      onOpen={onOpen} onCite={onCite} onRate={onRate} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} /></>;
   }
   const { host } = harness.mount(withQueries(<Screen />));
   await harness.flush();
@@ -52,7 +52,7 @@ it("owns keyboard navigation, resets it on equal-size scope changes and retains 
   const unread = { ...TWO_ARTICLE_PAGE, list_scope: "unread" };
   vi.mocked(api.focus).mockResolvedValueOnce(unread).mockResolvedValueOnce({ ...unread, articles: unread.articles.slice(1) });
   clickText(host, "未读"); await harness.flush();
-  act(() => session.setRead(1, true)); await harness.flush();
+  act(() => articleState.set(1, { read: true })); await harness.flush();
   expect(session.findArticle(1)?.read).toBe(true);
   await act(async () => { await session.readerClosed(); }); await harness.flush();
   expect(session.getSnapshot().page?.articles.map((row) => row.id)).toEqual([2]);
@@ -72,7 +72,7 @@ it("keeps later pages and the scroll position when a cluster expands, then resto
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1024);
   const { host } = harness.mount(withQueries(<FocusScreen session={session} active shortcuts
-    onOpen={() => {}} onCite={() => {}} onRate={() => {}} ratings={createArticleWriteOrder()} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} />));
+    onOpen={() => {}} onCite={() => {}} onRate={() => {}} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} />));
   await harness.flush();
   if (!session.getSnapshot().page?.articles.some((row) => row.id === later.id)) await session.loadMore();
   await harness.flush();

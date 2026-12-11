@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FeedsPage } from "../../lib/api";
-import { createArticleState } from "../../lib/articleState";
+import { articleState, createArticleState } from "../../lib/articleState";
 import { createApiStub, type ApiStub } from "../../test/api";
 import { deferred } from "../../test/deferred";
 import { focusRow } from "../../test/fixtures/reader";
@@ -194,7 +194,7 @@ it("a changed first page replaces the cached rows and returns to the top; read m
   await flushUpdates();
   session.noteScroll(300);
   await session.setScope("feed:9");
-  await session.setRead(2, true);
+  articleState.set(2, { read: true });
   const switched = session.setScope("all");
   expect(session.getSnapshot().articles.find((row) => row.id === 2)?.read).toBe(true);
   const revision = session.getSnapshot().revision;

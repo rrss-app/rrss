@@ -8,6 +8,7 @@ import { createEventStub, type EventStub } from "../../test/events";
 import { ARTICLE_A, ARTICLE_B, TWO_ARTICLE_PAGE, focusRow, readerView, translationReply, translationSnapshot } from "../../test/fixtures/reader";
 import { createReactHarness } from "../../test/react";
 import { ReaderHost, type ReaderHostHandle, type ReaderHostProps } from "./ReaderHost";
+import { createArticleState } from "../../lib/articleState";
 import { WebLinksContext } from "../../lib/webLinks";
 import { i18n } from "../../i18n";
 import { deferred } from "../../test/deferred";
@@ -58,17 +59,18 @@ describe("ReaderHost standalone", () => {
 
   /** 最小根壳：只维护「阅读器是否打开」，其余回调记录调用。`source` 时提供来源视图。 */
   function setup(paginated = false, extra: Array<ReturnType<typeof focusRow>> = [], webContext: React.ContextType<typeof WebLinksContext> = null, source = false) {
-    let articles = paginated ? TWO_ARTICLE_PAGE.articles.slice(0, 1) : [...TWO_ARTICLE_PAGE.articles, ...extra];
+    let rows = paginated ? TWO_ARTICLE_PAGE.articles.slice(0, 1) : [...TWO_ARTICLE_PAGE.articles, ...extra];
     let hasMore = paginated;
-    const nav = () => ({ articles, hasMore });
+    const nav = () => ({ articles: rows, hasMore });
     const ref = createRef<ReaderHostHandle>();
+    // 阅读器直接经文章状态写入；`reads` 记下单篇写入带来的已读变化。
+    const articles = createArticleState();
+    const reads: Array<[number, boolean]> = [];
+    articles.subscribe(changes => changes.forEach(({ id, patch, kind }) => { if (kind === "write" && patch.read !== undefined) reads.push([id, patch.read]); }));
     const calls = {
       onRequestOpen: vi.fn(),
       onClose: vi.fn(),
-      onReadChange: vi.fn(),
-      onToggleStar: vi.fn(async () => true),
-      onRate: vi.fn(),
-      onDislike: vi.fn(),
+      onRate: vi.fn<ReaderHostProps["onRate"]>(),
       onAsk: vi.fn(),
       onCite: vi.fn(),
       onContinueAsking: vi.fn(),
@@ -84,7 +86,8 @@ describe("ReaderHost standalone", () => {
       dismissible: open,
       shortcuts: open,
       inert: false,
-      nav: { ...nav(), getCurrent: nav, loadMore: async () => { articles = TWO_ARTICLE_PAGE.articles; hasMore = false; } },
+      nav: { ...nav(), getCurrent: nav, loadMore: async () => { rows = TWO_ARTICLE_PAGE.articles; hasMore = false; } },
+      articles,
       ...calls,
       ...(source ? { onShowFeed } : {}),
     });
@@ -98,7 +101,7 @@ describe("ReaderHost standalone", () => {
     calls.onClose.mockImplementation(() => { open = false; rerender(); });
     const client = new QueryClient();
     const mounted = harness.mount(<QueryClientProvider client={client}><WebLinksContext.Provider value={webContext}><Probe /></WebLinksContext.Provider></QueryClientProvider>);
-    return { ref, calls, client, host: mounted.host };
+    return { ref, calls, client, host: mounted.host, articles, reads };
   }
 
   const title = (host: HTMLElement) => host.querySelector(".reader-title")?.textContent;
@@ -194,14 +197,48 @@ describe("ReaderHost standalone", () => {
     expect(host.querySelector(".web-origin")?.textContent).not.toContain("临时打开");
   });
 
+  it("follows article state written elsewhere on the shown page, its cache, a citation's collection and a later open", async () => {
+    box.stub!.handle("openArticle", id => readerView(id));
+    box.stub!.handle("openWebLink", url => ({ article_id: url.endsWith("/one") ? 10 : 11, temporary: true,
+      actual_host: "web.example.test", actual_url: "https://web.example.test/story", layer: "General" as const, text_chars: 100, image_count: 0 }));
+    const { ref, host, articles } = setup();
+    const upPressed = () => host.querySelector(".reader-ending-actions button")?.getAttribute("aria-pressed");
+    await open(ref, ARTICLE_A);
+    // 列表上收藏、训练条撤销后改回的评分：当前页立刻跟着改。
+    act(() => articles.set(ARTICLE_A, { starred: true, feedback: 1 }));
+    expect(host.querySelector('[aria-label="取消收藏"]')).not.toBeNull();
+    expect(upPressed()).toBe("true");
+    act(() => articles.set(ARTICLE_A, { feedback: 0 }));
+    expect(upPressed()).toBe("false");
+    // 不在显示的那篇只改缓存：再打开时先显示的缓存就是新状态。
+    await open(ref, ARTICLE_B);
+    act(() => articles.set(ARTICLE_A, { feedback: -1 }));
+    box.stub!.deferNext("openArticle");
+    act(() => { void ref.current!.openArticle(ARTICLE_A); });
+    await harness.flush();
+    expect(host.querySelector('[aria-label="取消收藏"]')).not.toBeNull();
+    expect(host.querySelector(".reader-ending-actions button[aria-pressed='true']")?.textContent).toContain(i18n.t("ending.rating.down", { ns: "reader" }));
+
+    // 网页窗口里的引用收录了文章：当前网页与返回栈上的那页都不再是临时打开。
+    await act(async () => { await ref.current!.openWebLink("https://web.example.test/one"); });
+    await act(async () => { await ref.current!.openWebLink("https://web.example.test/two"); });
+    expect(host.querySelector(".web-origin")?.textContent).toContain("临时打开");
+    act(() => { articles.set(11, { collected: true }); articles.set(10, { collected: true }); });
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="已收录"]')?.disabled).toBe(true);
+    act(() => { expect(ref.current!.back()).toBe(true); });
+    expect(host.querySelector(".web-origin")?.textContent).not.toContain("临时打开");
+  });
+
   it("shows cached content and position before open returns, then reconciles in place and syncs read once", async () => {
     const document = measureBlocks();
     box.stub!.handle("openArticle", id => readerView(id, { document }));
-    const { ref, calls, host } = setup();
+    const { ref, calls, host, articles, reads } = setup();
     await open(ref, ARTICLE_A);
     body(host).scrollTop = 1800;
     await open(ref, ARTICLE_B);
-    calls.onReadChange.mockClear(); calls.onRequestOpen.mockClear();
+    // 别处把甲文改回了未读：缓存先显示时不算已读，打开在宿主完成后才记一次。
+    articles.set(ARTICLE_A, { read: false });
+    reads.length = 0; calls.onRequestOpen.mockClear();
     const count = box.stub!.callCount("openArticle");
     const pending = box.stub!.deferNext("openArticle");
     act(() => { void ref.current!.openArticle(ARTICLE_A); });
@@ -209,14 +246,14 @@ describe("ReaderHost standalone", () => {
     expect(title(host)).toBe("甲文");
     expect(body(host).scrollTop).toBe(1800);
     expect(box.stub!.callCount("openArticle")).toBe(count + 1);
-    expect(calls.onReadChange).not.toHaveBeenCalled();
+    expect(reads).toEqual([]);
     const element = body(host);
     pending.resolve(readerView(ARTICLE_A, { document, summary: "核对后的摘要" }));
     await harness.flush();
     expect(summary(host)).toContain("核对后的摘要");
     expect(body(host)).toBe(element);
     expect(body(host).scrollTop).toBe(1800);
-    expect(calls.onReadChange.mock.calls).toEqual([[ARTICLE_A, true]]);
+    expect(reads).toEqual([[ARTICLE_A, true]]);
     expect(calls.onRequestOpen).toHaveBeenCalledOnce();
     vi.restoreAllMocks();
   });
@@ -332,10 +369,11 @@ describe("ReaderHost standalone", () => {
 
   it("keeps cached content on open failure, reports once, and does not sync read", async () => {
     box.stub!.handle("openArticle", id => readerView(id));
-    const { ref, calls, host } = setup();
+    const { ref, calls, host, articles, reads } = setup();
     await open(ref, ARTICLE_A);
     act(() => ref.current!.close());
-    calls.onReadChange.mockClear();
+    articles.set(ARTICLE_A, { read: false });
+    reads.length = 0;
     const pending = box.stub!.deferNext("openArticle");
     act(() => { void ref.current!.openArticle(ARTICLE_A); });
     await harness.flush();
@@ -344,7 +382,8 @@ describe("ReaderHost standalone", () => {
     expect(title(host)).toBe("甲文");
     expect(host.textContent).toContain("正文 1");
     expect(calls.notify.mock.calls).toEqual([[{ message: "打开失败：offline" }]]);
-    expect(calls.onReadChange).not.toHaveBeenCalled();
+    expect(reads).toEqual([]);
+    expect(articles.get(ARTICLE_A).read).toBe(false);
   });
 
   it.each(["fulltext", "summary", "translation", "star", "feedback", "media", "cover"] as const)("writes %s updates through to the next cached open", async kind => {
@@ -353,7 +392,10 @@ describe("ReaderHost standalone", () => {
     let current = readerView(ARTICLE_A, { truncated: true });
     box.stub!.handle("openArticle", id => id === ARTICLE_A ? current : readerView(id));
     box.stub!.handle("translateSnapshot", id => translationReply(id === ARTICLE_A ? current : readerView(id)));
-    const { ref, calls, host } = setup();
+    box.stub!.handle("starArticle", () => {});
+    const { ref, calls, host, articles } = setup();
+    // 评分流程记下评分后，阅读器经文章状态标出。
+    calls.onRate.mockImplementation((article, up) => articles.set(article.id, { feedback: up ? 1 : -1 }));
     await open(ref, ARTICLE_A);
     if (kind === "fulltext") {
       box.stub!.handle("fetchFulltext", () => current = { ...current, source_hash: "fulltext", truncated: false,
@@ -370,7 +412,6 @@ describe("ReaderHost standalone", () => {
       key("t");
     } else if (kind === "star") key("s");
     else if (kind === "feedback") {
-      calls.onRate.mockResolvedValue(true);
       act(() => host.querySelector<HTMLButtonElement>('.reader-ending-actions button')!.click());
     } else if (kind === "media") {
       current = { ...current, document: { v: 1, blocks: [{ t: "img", src: "photo.png", alt: "图片" }] } };
@@ -401,6 +442,7 @@ describe("ReaderHost standalone", () => {
   it("protects edits made while a cached open is being checked", async () => {
     box.stub!.handle("openArticle", id => readerView(id));
     box.stub!.handle("summarize", () => "等待时写的摘要");
+    box.stub!.handle("starArticle", () => {});
     const { ref, host } = setup();
     await open(ref, ARTICLE_A);
     await open(ref, ARTICLE_B);
@@ -488,11 +530,13 @@ describe("ReaderHost standalone", () => {
     box.stub!.handle("translateSnapshot", id => translationReply(readerView(id, id === ARTICLE_A ? { translation_ready: true, translated_title: "Article A" } : {})));
     const marked: Array<[number, boolean]> = [];
     box.stub!.handle("markRead", (id: number, read: boolean) => { marked.push([id, read]); });
-    const { ref, calls, host } = setup(true);
+    const star = vi.fn();
+    box.stub!.handle("starArticle", star);
+    const { ref, calls, host, articles } = setup(true);
 
     await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
     await harness.flush();
-    expect(calls.onReadChange).toHaveBeenCalledWith(ARTICLE_A, true);
+    expect(articles.get(ARTICLE_A).read).toBe(true);
     expect(calls.onRequestOpen).toHaveBeenCalledOnce();
     expect(host.querySelector(".reader-title")?.textContent).toBe("甲文");
     expect(host.querySelector<HTMLButtonElement>('[aria-label="下一篇"]')?.disabled).toBe(false);
@@ -505,11 +549,13 @@ describe("ReaderHost standalone", () => {
     key("m");
     await harness.flush();
     expect(marked).toEqual([[ARTICLE_A, false]]);
-    expect(calls.onReadChange).toHaveBeenLastCalledWith(ARTICLE_A, false);
+    expect(articles.get(ARTICLE_A).read).toBe(false);
 
     key("s");
     await harness.flush();
-    expect(calls.onToggleStar).toHaveBeenCalledWith(ARTICLE_A, false);
+    expect(star).toHaveBeenCalledWith(ARTICLE_A, true);
+    expect(articles.get(ARTICLE_A).starred).toBe(true);
+    expect(calls.notify).toHaveBeenLastCalledWith({ message: i18n.t("session.starred", { ns: "focus" }) });
     expect(host.querySelector('button[aria-label="取消收藏"]')).not.toBeNull();
 
     key("j");
@@ -532,7 +578,7 @@ describe("ReaderHost standalone", () => {
     let markGate: Promise<void> | null = null;
     box.stub!.handle("openArticle", async (id: number) => { if (openGate) await openGate; read.set(id, true); return readerView(id); });
     box.stub!.handle("markRead", async (id: number, value: boolean) => { if (markGate) await markGate; read.set(id, value); });
-    const { ref, calls } = setup();
+    const { ref, articles } = setup();
     await open(ref, ARTICLE_A);
     await open(ref, ARTICLE_B);
     const opening = deferred<void>();
@@ -542,7 +588,7 @@ describe("ReaderHost standalone", () => {
     key("m"); await harness.flush();
     opening.resolve(); await harness.flush();
     expect(read.get(ARTICLE_A)).toBe(false);
-    expect(calls.onReadChange).toHaveBeenLastCalledWith(ARTICLE_A, false);
+    expect(articles.get(ARTICLE_A).read).toBe(false);
     openGate = null;
     const marking = deferred<void>();
     markGate = marking.promise;
@@ -551,7 +597,7 @@ describe("ReaderHost standalone", () => {
     await harness.flush();
     marking.resolve(); await harness.flush();
     expect(read.get(ARTICLE_A)).toBe(true);
-    expect(calls.onReadChange).toHaveBeenLastCalledWith(ARTICLE_A, true);
+    expect(articles.get(ARTICLE_A).read).toBe(true);
   });
 
   it("keeps the conversation return only until a different article is opened", async () => {
@@ -720,7 +766,7 @@ describe("ReaderHost standalone", () => {
       gates.push({ id, resolve: pending.resolve });
       return pending.promise;
     });
-    const { ref, calls, host } = setup();
+    const { ref, calls, host, articles } = setup();
 
     void ref.current!.openArticle(ARTICLE_A);
     await harness.flush();
@@ -738,20 +784,24 @@ describe("ReaderHost standalone", () => {
     gates[1].resolve(readerView(ARTICLE_B));
     await harness.flush();
     expect(calls.onRequestOpen).toHaveBeenCalledOnce();
-    expect(calls.onReadChange).toHaveBeenCalledWith(ARTICLE_B, true);
+    expect(articles.get(ARTICLE_B).read).toBe(true);
     expect(host.querySelector(".reader-stage")).toBeNull();
   });
 
   it("opens the article drawer and rates the current row before moving forward", async () => {
     box.stub!.handle("openArticle", (id: number) => readerView(id));
-    const { ref, calls, host } = setup();
+    const rate = vi.fn(() => ({ up: false, previous: 0, previous_at: 0, suggested_rule_id: null }));
+    box.stub!.handle("rate", rate);
+    const { ref, calls, host, articles } = setup();
     await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
     await harness.flush();
     key("l");
     expect(host.querySelector(".reader-article-drawer")).not.toBeNull();
     key("x");
     await harness.flush();
-    expect(calls.onDislike).toHaveBeenCalledWith(expect.objectContaining({ id: ARTICLE_A }));
+    // `x` 只记一次踩，不走评分流程（不弹规则建议）。
+    expect(rate).toHaveBeenCalledWith(ARTICLE_A, false);
+    expect(articles.get(ARTICLE_A).feedback).toBe(-1);
     expect(calls.onRate).not.toHaveBeenCalled();
     expect(host.querySelector(".reader-title")?.textContent).toBe("乙文");
     expect(host.querySelector('[data-reader-drawer-row="1"]')).toBeNull();
@@ -759,14 +809,17 @@ describe("ReaderHost standalone", () => {
 
   it("rates another drawer row without leaving the current article", async () => {
     box.stub!.handle("openArticle", (id: number) => readerView(id));
-    const { ref, calls, host } = setup(false, [focusRow(3, "丙文")]);
+    const rate = vi.fn(() => ({ up: false, previous: 0, previous_at: 0, suggested_rule_id: null }));
+    box.stub!.handle("rate", rate);
+    const { ref, calls, host, articles } = setup(false, [focusRow(3, "丙文")]);
     await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
     await harness.flush();
     key("l");
     key("ArrowDown");
     key("x");
     await harness.flush();
-    expect(calls.onDislike).toHaveBeenCalledWith(expect.objectContaining({ id: ARTICLE_B, title: "乙文", feed_title: "示例信源" }));
+    expect(rate).toHaveBeenCalledWith(ARTICLE_B, false);
+    expect(articles.get(ARTICLE_B).feedback).toBe(-1);
     expect(calls.onRate).not.toHaveBeenCalled();
     expect(host.querySelector(".reader-title")?.textContent).toBe("甲文");
     expect(host.querySelector('[data-reader-drawer-row="2"]')).toBeNull();

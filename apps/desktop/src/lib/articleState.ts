@@ -20,9 +20,10 @@ const isArticle = (row: StateRow) => (row.row_kind ?? 0) === 0;
 const rowValue = (row: StateRow, field: RowField) => field === "feedback" ? row.feedback ?? 0 : row[field];
 
 /**
- * 按文章 ID 托管的纯状态，焦点、栏目、订阅与搜索读行时合并这一层，同一篇各处一致。
+ * 按文章 ID 托管的纯状态，焦点、栏目、订阅、搜索与阅读器读行时合并这一层，同一篇各处一致。
  * 只记本次运行里写过的文章；之后发出的读请求以服务端为准（写入都在宿主落库之后才记），
  * 读请求途中的写入仍以本地为准。这里不做视图副作用：重读列表、刷新未读数等由各列表在订阅回调里做。
+ * 打开与单篇写入（已读、收藏、评分、收录）共用这里唯一的按文章写入顺序，应用里不另建写入顺序。
  */
 export function createArticleState() {
   const entries = new Map<number, Partial<Record<Field, Known>>>();
@@ -101,6 +102,10 @@ export function createArticleState() {
     set: (id: number, patch: Partial<ArticleFields>) => apply([id], patch, "write"),
     /** 已在宿主落库的批量标记（按范围、按组标已读及其撤销）。 */
     setMany: (ids: readonly number[], patch: Partial<ArticleFields>) => apply(ids, patch, "bulk"),
+    /** 打开：宿主在打开时顺带标已读。与这篇的写入共用写入顺序（打开之间仍并发），成功后记已读。 */
+    open<T>(id: number, request: () => Promise<T>): Promise<T> {
+      return order.open(id, request).then((result) => { apply([id], { read: true }, "write"); return result; });
+    },
     /** 单篇写入：经按文章的写入顺序提交，成功后再记入状态。 */
     write<T>(id: number, patch: Partial<ArticleFields>, request: () => Promise<T>): Promise<T> {
       return order.write(id, request).then((result) => { apply([id], patch, "write"); return result; });

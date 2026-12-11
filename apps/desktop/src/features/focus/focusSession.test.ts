@@ -7,7 +7,7 @@ import { deferred } from "../../test/deferred";
 import { flushUpdates } from "../../test/react";
 import { focusRow, TWO_ARTICLE_PAGE } from "../../test/fixtures/reader";
 import { ruleFixture, rulesPageFixture } from "../../test/fixtures/settings";
-import { createArticleState, type ArticleState } from "../../lib/articleState";
+import { articleState, createArticleState, type ArticleState } from "../../lib/articleState";
 import { createFocusSession, type FocusSession, type FocusSessionOptions } from "./focusSession";
 
 let session: FocusSession;
@@ -122,8 +122,8 @@ it("waits for the unread reload and chooses the surviving next row by identity",
   const reload = deferred<typeof initial>();
   vi.spyOn(api, "focus").mockResolvedValueOnce(initial).mockImplementationOnce(() => reload.promise);
   session.start(); await flushUpdates();
-  session.setRead(1, true);
-  session.setRead(2, true);
+  articleState.set(1, { read: true });
+  articleState.set(2, { read: true });
   const closed = session.readerClosed(2);
   expect(session.getSnapshot().readerReturn).toBeNull();
   reload.resolve({ ...initial, articles: initial.articles.slice(2) });
@@ -153,7 +153,7 @@ it("return pagination failure stops without retrying or inventing a target", asy
   const read = vi.spyOn(api, "focus").mockResolvedValueOnce(initial)
     .mockResolvedValueOnce({ ...initial, articles: [] }).mockRejectedValueOnce(new Error("offline"));
   session.start(); await flushUpdates();
-  session.setRead(1, true);
+  articleState.set(1, { read: true });
   await session.readerClosed(1);
   expect(read).toHaveBeenCalledTimes(3);
   expect(session.getSnapshot().readerReturn).toBeNull();
@@ -166,7 +166,7 @@ it("prefers an unread successor not yet loaded over an earlier surviving row", a
     .mockResolvedValueOnce({ ...initial, articles: [focusRow(1, "甲文")] })
     .mockResolvedValueOnce({ ...initial, articles: [focusRow(3, "未加载的下一篇")], has_more: false });
   session.start(); await flushUpdates();
-  session.setRead(2, true);
+  articleState.set(2, { read: true });
   await session.readerClosed(2);
   expect(session.getSnapshot().readerReturn?.id).toBe(3);
 });
@@ -179,7 +179,7 @@ it("keeps the article being read in place when a reload drops it, then rereads o
     .mockResolvedValueOnce({ ...initial, articles: [rows[0], rows[2]] });
   session.start(); await flushUpdates();
   session.readerAt(2);
-  session.setRead(2, true);
+  articleState.set(2, { read: true });
   await session.reload();
   expect(session.getSnapshot().page?.articles.map(row => row.id)).toEqual([1, 2, 3]);
   await session.readerClosed(2);
@@ -307,7 +307,7 @@ it("background updates refresh shown rows in place and only count articles inges
   const focus = vi.spyOn(api, "focus").mockResolvedValue({ ...TWO_ARTICLE_PAGE, articles: rows, ingested_through: 8 });
   session.start(); await flushUpdates();
   session.readerOpened();
-  session.setRead(2, true);
+  articleState.set(2, { read: true });
   session.setVisibleEnd(2);
   const revision = session.getSnapshot().revision;
   // 排序变了、第 1 篇有了摘要、来了一篇新文章、一篇旧文章排上来；后台的旧已读状态不覆盖本地。
@@ -420,22 +420,25 @@ it("a card dislike veils in place, can be undone, pauses while held, then swaps 
     const token = { up: false, previous: 1, previous_at: 7, suggested_rule_id: null };
     const rate = vi.spyOn(api, "rate").mockResolvedValue(token);
     const undo = vi.spyOn(api, "undoRating").mockResolvedValue(undefined);
-    const order: string[] = [];
-    const write = <T,>(request: () => Promise<T>) => { order.push("write"); return request(); };
+    const store = createArticleState();
+    session = createFocusSession(vi.fn(), api.feeds, async () => {}, { articles: store });
     const ids = () => session.getSnapshot().page?.articles.map((row) => row.id);
     session.start(); await flushUpdates();
 
-    await session.dislike(page.articles[0], write);
+    // 评分经文章状态写入：卡片与别处显示的同一篇都标成踩，撤销后回到之前的评分。
+    await session.dislike(page.articles[0]);
     expect(rate).toHaveBeenCalledWith(1, false);
+    expect(store.get(1).feedback).toBe(-1);
+    expect(session.findArticle(1)?.feedback).toBe(-1);
     expect(session.getSnapshot().dislikes[1]).toBeDefined();
     await session.dislikeAction(1, { kind: "undo" });
     expect(undo).toHaveBeenCalledWith(1, token);
-    expect(order).toEqual(["write", "write"]);
+    expect(store.get(1).feedback).toBe(1);
     expect(session.getSnapshot().dislikes[1]).toBeUndefined();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(ids()).toEqual([1, 2, 3]);
 
-    await session.dislike(page.articles[1], write);
+    await session.dislike(page.articles[1]);
     await session.dislikeAction(2, { kind: "hold", held: true });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(ids()).toEqual([1, 2, 3]);
@@ -447,7 +450,7 @@ it("a card dislike veils in place, can be undone, pauses while held, then swaps 
 
     // 窗口没结束就重读：直接生效，这篇不再显示。
     focus.mockResolvedValue({ ...page, articles: [focusRow(1, "甲"), focusRow(3, "丙"), focusRow(4, "补位")] });
-    await session.dislike(focusRow(3, "丙"), write);
+    await session.dislike(focusRow(3, "丙"));
     await session.reload();
     expect(session.getSnapshot().dislikes).toEqual({});
     expect(ids()).toEqual([1, 4]);
@@ -602,8 +605,8 @@ describe("shared article state", () => {
     session.start(); other.start(); await flushUpdates();
     const row = (list: FocusSession, id: number) => list.findArticle(id);
 
-    other.setRead(1, true);
-    other.setFeedback(2, -1);
+    store.set(1, { read: true });
+    store.set(2, { feedback: -1 });
     expect(await other.toggleStar(2, false)).toBe(true);
     expect(star).toHaveBeenCalledWith(2, true);
     expect(row(session, 1)?.read).toBe(true);
@@ -626,7 +629,7 @@ describe("shared article state", () => {
     focus.mockImplementationOnce(() => slow.promise);
     const reading = session.reload();
     await flushUpdates();
-    other.setRead(2, true);
+    store.set(2, { read: true });
     slow.resolve(TWO_ARTICLE_PAGE);
     await reading;
     expect(row(session, 2)?.read).toBe(true);
@@ -646,7 +649,7 @@ describe("shared article state", () => {
     expect(session.findArticle(3)?.read).toBe(true);
     expect(session.getSnapshot().spotReviews[3]).toBeUndefined();
     store.set(3, { read: false });
-    session.setRead(3, true);
+    store.set(3, { read: true });
     expect(session.getSnapshot().spotReviews[3]).toMatchObject({ up: true });
 
     // Unstarring in the main list drops the row from the starred column at once and rereads that column.
@@ -656,5 +659,37 @@ describe("shared article state", () => {
     await flushUpdates();
     expect(focus.mock.calls.length).toBe(reads + 1);
     expect(focus.mock.calls.at(-1)?.[1]).toMatchObject({ scope: "folder:1" });
+  });
+
+  it("rereads only the list the reader is open on when an article outside it is starred; a hidden column waits", async () => {
+    const focus = vi.spyOn(api, "focus").mockResolvedValue(TWO_ARTICLE_PAGE);
+    session.start(); other.start(); await flushUpdates();
+    const reads = (scope?: string) => focus.mock.calls.filter((call) => (call[1]?.scope) === scope).length;
+    const [main, column] = [reads(), reads("folder:1")];
+
+    // 卡片与别的列表的收藏：本列表里没有这篇也不重读。
+    store.set(9, { starred: true });
+    await flushUpdates();
+    expect([reads(), reads("folder:1")]).toEqual([main, column]);
+
+    // 阅读器开在栏目上（从搜索打开了列表外的一篇）：只重读栏目；隐藏时等切回再补一次后台更新。
+    other.readerOpened();
+    other.setVisible(false);
+    store.set(8, { starred: true });
+    await flushUpdates();
+    expect([reads(), reads("folder:1")]).toEqual([main, column]);
+    other.setVisible(true);
+    await flushUpdates();
+    expect([reads(), reads("folder:1")]).toEqual([main, column + 1]);
+    store.set(7, { starred: true });
+    await flushUpdates();
+    expect([reads(), reads("folder:1")]).toEqual([main, column + 2]);
+
+    // 交还返回定位后不再算开在它上面；取消收藏不重读。
+    await other.readerClosed(null);
+    store.set(6, { starred: true });
+    store.set(7, { starred: false });
+    await flushUpdates();
+    expect([reads(), reads("folder:1")]).toEqual([main, column + 2]);
   });
 });

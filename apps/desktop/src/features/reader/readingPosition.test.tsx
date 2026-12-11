@@ -20,7 +20,7 @@ function readerUnits() {
   const noop = () => {};
   units.connect({
     open: true, nav: { articles: [], hasMore: false, loadMore: async () => {} },
-    onRequestOpen: noop, onClose: noop, onReadChange: noop, onToggleStar: async () => false, onRate: noop, onCite: noop, notify: noop,
+    onRequestOpen: noop, onClose: noop, onRate: noop, onCite: noop, notify: noop,
     finishReading: noop, detachTranslation: noop, translate: noop, cycleMode: noop,
   });
   return units;

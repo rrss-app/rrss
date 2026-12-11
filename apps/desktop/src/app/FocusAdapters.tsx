@@ -17,7 +17,8 @@ const EMPTY_FEEDS: FeedView[] = [];
 const noFeeds = () => EMPTY_FEEDS;
 
 /** 跨域适配只在使用者处订阅快照，根壳不复制文章列表；阅读器关闭时不因后台刷源重渲染。 */
-export const FocusReader = forwardRef<ReaderHostHandle, Omit<ComponentProps<typeof ReaderHost>, "nav" | "listVia" | "listTitle" | "onReadChange" | "onToggleStar" | "onRate" | "onDislike"> & { focus: FocusSession; column: FocusSession; feeds: FeedsSession; list: ReaderList; columnName: string; onRateArticle: ComponentProps<typeof ReaderHost>["onRate"]; onDislikeArticle: ComponentProps<typeof ReaderHost>["onDislike"] }>(function FocusReader({ focus, column, feeds, list, columnName, onRateArticle, onDislikeArticle, ...props }, ref) {
+/** 已读、收藏与评分由阅读器直接经文章状态写入，各列表在自己的订阅回调里更新；这里只给上下篇上下文与标题。 */
+export const FocusReader = forwardRef<ReaderHostHandle, Omit<ComponentProps<typeof ReaderHost>, "nav" | "listVia" | "listTitle"> & { focus: FocusSession; column: FocusSession; feeds: FeedsSession; list: ReaderList; columnName: string }>(function FocusReader({ focus, column, feeds, list, columnName, ...props }, ref) {
   const { t } = useTranslation("focus");
   const active = props.open;
   useSyncExternalStore(focus.subscribe, () => (active && list === "focus" ? focus.getSnapshot() : null));
@@ -34,18 +35,9 @@ export const FocusReader = forwardRef<ReaderHostHandle, Omit<ComponentProps<type
   const nav = list === "feeds"
     ? { ...feedsNav(), loadMore: feeds.loadMore, setScope: feeds.setListScope, getCurrent: feedsNav }
     : { ...source.getNavigation(), loadMore: source.loadMore, setScope: source.setListScope, setExpanded: source.setExpanded, setCurrent: source.readerAt, getCurrent: source.getNavigation };
-  // 已读与收藏在打开它的列表里回写，另一个焦点列表只改本地行，下次读取时自然一致。
-  const setRead = (id: number, read: boolean) => { focus.setRead(id, read); column.setRead(id, read); void feeds.setRead(id, read); };
-  const toggleStar = async (id: number, starred: boolean) => {
-    const ok = await source.toggleStar(id, starred);
-    if (ok) { feeds.setStarred(id, !starred); (source === focus ? column : focus).setStarred(id, !starred); }
-    return ok;
-  };
   const listVia = list === "feeds" ? "feeds" : list === "column" ? "focus_column" : "focus";
   const listTitle = list === "feeds" ? feedsTitle : list === "column" ? columnName || t("reader.columnFallback") : t("reader.focusTitle");
-  return <ReaderHost {...props} ref={ref} nav={nav} listVia={listVia} listTitle={listTitle}
-    onReadChange={setRead} onToggleStar={toggleStar}
-    onRate={onRateArticle} onDislike={onDislikeArticle} />;
+  return <ReaderHost {...props} ref={ref} nav={nav} listVia={listVia} listTitle={listTitle} />;
 });
 
 /** 栏目页：刊头的篇数用订阅树的文件夹未读数，只订阅该栏目的未读标量，避免随订阅页翻页或计数无关变化重绘。 */

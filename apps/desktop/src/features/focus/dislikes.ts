@@ -8,10 +8,7 @@ import type { FocusNotice } from "./focusSession";
 /** 卡片淡出的时长，与 `.article[data-dismissed="leaving"]` 的过渡一致。 */
 const LEAVE_MS = 200;
 
-/** 同一篇的评分写入共用的顺序（见 `ArticleWriteOrder`）。 */
-export type RatingWrite = <T>(request: () => Promise<T>) => Promise<T>;
-
-type Entry = { row: ArticleView; write: RatingWrite; rated: Promise<RatingUndoView | null>; timer?: ReturnType<typeof setTimeout> };
+type Entry = { row: ArticleView; rated: Promise<RatingUndoView | null>; timer?: ReturnType<typeof setTimeout> };
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -26,6 +23,8 @@ export function createDislikes(host: {
   replacement: (row: ArticleView) => Promise<ArticleView[]>;
   /** 把这一行换成补位（可为空）；之后这篇不再出现在当前列表。 */
   replace: (row: ArticleView, rows: ArticleView[]) => void;
+  /** 评分写入：与这篇的其他写入按发起顺序提交，成功后记下评分（`0` 没有）。 */
+  rate: <T>(id: number, feedback: number, request: () => Promise<T>) => Promise<T>;
   /** 列表重读时直接生效：只记下不再显示这篇。 */
   dismiss: (id: number) => void;
   rulesChanged: () => void;
@@ -78,10 +77,10 @@ export function createDislikes(host: {
 
   return {
     /** 点踩：卡片先虚化，评分失败再恢复并提示。 */
-    async start(row: ArticleView, write: RatingWrite): Promise<boolean> {
+    async start(row: ArticleView): Promise<boolean> {
       if (entries.has(row.id)) return true;
-      const rated = write(() => api.rate(row.id, false)).then((undo) => undo, () => null);
-      const entry: Entry = { row, write, rated };
+      const rated = host.rate(row.id, -1, () => api.rate(row.id, false)).then((undo) => undo, () => null);
+      const entry: Entry = { row, rated };
       entries.set(row.id, entry);
       set(row.id, { deadline: null, remainingMs: DISLIKE_HOLD_MS, run: 0, leaving: false, rules: null });
       arm(row.id, DISLIKE_HOLD_MS);
@@ -142,7 +141,7 @@ export function createDislikes(host: {
       const undo = await entry.rated;
       if (!undo) return;
       try {
-        await entry.write(() => api.undoRating(id, undo));
+        await host.rate(id, undo.previous, () => api.undoRating(id, undo));
         host.notify({ message: i18n.t("dislike.undone", { ns: "focus" }), holdMs: 2500 });
       } catch (err) {
         host.notify({ message: formatNotice(i18n.t("session.undoFailed", { ns: "focus" }), err) });

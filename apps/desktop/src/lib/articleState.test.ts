@@ -86,3 +86,29 @@ it("writes go through the per-article order and record state only after the host
   await expect(store.write(2, { read: true }, () => Promise.reject(new Error("offline")))).rejects.toThrow("offline");
   expect(store.get(2)).toEqual({});
 });
+
+it("opens share the write order with every field: a rating waits for the open, which records read only once accepted", async () => {
+  const store = createArticleState();
+  const seen: ArticleChange[][] = [];
+  store.subscribe((changes) => seen.push([...changes]));
+  const opening = deferred<string>();
+  const order: string[] = [];
+  const open = store.open(1, () => { order.push("open"); return opening.promise; });
+  // Opens of the same article still run side by side; explicit writes of any field wait for them.
+  const again = store.open(1, async () => { order.push("open again"); return "again"; });
+  const rate = store.write(1, { feedback: -1 }, async () => { order.push("rate"); });
+  await Promise.resolve();
+  expect(order).toEqual(["open", "open again"]);
+  opening.resolve("view");
+  expect(await open).toBe("view");
+  await again; await rate;
+  expect(order).toEqual(["open", "open again", "rate"]);
+  expect(store.get(1)).toEqual({ read: true, feedback: -1 });
+  expect(seen).toEqual([
+    [{ id: 1, patch: { read: true }, kind: "write" }],
+    [{ id: 1, patch: { feedback: -1 }, kind: "write" }],
+  ]);
+
+  await expect(store.open(2, () => Promise.reject(new Error("missing")))).rejects.toThrow("missing");
+  expect(store.get(2)).toEqual({});
+});

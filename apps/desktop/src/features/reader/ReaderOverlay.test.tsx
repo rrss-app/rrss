@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReaderView } from "../../lib/api";
+import { createArticleState } from "../../lib/articleState";
 import { i18n } from "../../i18n";
 import { createApiStub, type ApiStub } from "../../test/api";
 import { deferred } from "../../test/deferred";
@@ -43,15 +44,18 @@ async function openReader(...views: ReaderView[]) {
   box.stub!.handle("openArticle", id => byId.get(id) ?? readerView(id));
   box.stub!.handle("translateSnapshot", id => translationReply(byId.get(id) ?? readerView(id)));
   const ref = createRef<ReaderHostHandle>();
+  const articles = createArticleState();
   const calls = {
-    onRequestOpen: vi.fn(), onClose: vi.fn(), onReadChange: vi.fn(), onToggleStar: vi.fn(async () => true),
-    onRate: vi.fn<ReaderHostProps["onRate"]>(async () => true), onAsk: vi.fn(), onCite: vi.fn(), notify: vi.fn(),
+    onRequestOpen: vi.fn(), onClose: vi.fn(),
+    // 评分流程记下评分后，阅读器经文章状态标出。
+    onRate: vi.fn<ReaderHostProps["onRate"]>((article, up) => articles.set(article.id, { feedback: up ? 1 : -1 })), onAsk: vi.fn(), onCite: vi.fn(), notify: vi.fn(),
   };
   let open = false;
   let rerender = () => {};
   const props = (): ReaderHostProps => ({
     open, dismissible: open, shortcuts: open, inert: false,
     nav: { articles: TWO_ARTICLE_PAGE.articles, hasMore: false, loadMore: async () => {} },
+    articles,
     ...calls,
   });
   function Probe() {
@@ -148,6 +152,8 @@ it("shows starred state on the star control", async () => {
 
 it("connects all four ending actions to the reader and reflects saved feedback", async () => {
   box.stub!.handle("citeArticle", id => ({ kind: "article", article_id: id, title: "", feed_title: "", url: "", excerpt: "", block_id: 0 }));
+  const star = vi.fn();
+  box.stub!.handle("starArticle", star);
   const { host, calls } = await openReader(readerView(ARTICLE_A));
   const actions = () => [...host.querySelectorAll<HTMLButtonElement>(".reader-ending-actions button")];
   for (let index = 0; index < 4; index++) {
@@ -155,7 +161,7 @@ it("connects all four ending actions to the reader and reflects saved feedback",
     await harness.flush();
   }
   expect(calls.onRate.mock.calls.map(([article, up]) => [article.id, up])).toEqual([[ARTICLE_A, true], [ARTICLE_A, false]]);
-  expect(calls.onToggleStar).toHaveBeenCalledWith(ARTICLE_A, false);
+  expect(star).toHaveBeenCalledWith(ARTICLE_A, true);
   expect(calls.onCite).toHaveBeenCalledOnce();
   expect(actions().map(button => button.getAttribute("aria-pressed"))).toEqual(["false", "true", "true", null]);
 });

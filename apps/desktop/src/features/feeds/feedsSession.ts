@@ -229,10 +229,6 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
     }
   }
 
-  /** 阅读器打开 / 改回未读、收藏后记入文章状态；真正的写入由阅读器现有流程负责。 */
-  const setRead = (id: number, read: boolean) => articleStore.set(id, { read });
-  const setStarred = (id: number, starred: boolean) => articleStore.set(id, { starred });
-
   /** 文章状态的订阅回调：有人看着本快照时才挂上。行在读快照时合并；单篇已读变了刷新未读数（隐藏时也刷，侧栏要用）。 */
   let detachArticles: (() => void) | undefined;
   function articlesChanged(changes: readonly ArticleChange[]) {
@@ -259,7 +255,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
         detachArticles = undefined;
       };
     },
-    start, setScope, setListScope, loadMore, refresh, markScopeRead, setRead, setStarred,
+    start, setScope, setListScope, loadMore, refresh, markScopeRead,
     /** 列表滚动时上报位置，换走时连同已加载的行一起缓存。 */
     noteScroll: (top: number) => { scrollTop = top; },
     /** 侧栏「订阅」项的总数在进入订阅模式前也要有，只刷新计数、不取文章。 */

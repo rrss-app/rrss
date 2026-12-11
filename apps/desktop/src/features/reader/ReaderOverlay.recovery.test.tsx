@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReaderView } from "../../lib/api";
+import { createArticleState } from "../../lib/articleState";
 import { i18n } from "../../i18n";
 import { createApiStub, type ApiStub } from "../../test/api";
 import { createEventStub, type EventStub } from "../../test/events";
@@ -55,12 +56,13 @@ describe("reader body error boundary", () => {
     const onClose = vi.fn();
     let open = false;
     let rerender = () => {};
+    const articles = createArticleState();
     function Probe() {
       const [, tick] = useState(0);
       rerender = () => tick(n => n + 1);
       return <ReaderHost ref={ref} open={open} dismissible={open} shortcuts={open} inert={false}
         nav={{ articles: TWO_ARTICLE_PAGE.articles, hasMore: false, loadMore: async () => {} }}
-        onRequestOpen={() => { open = true; rerender(); }} onClose={onClose} onReadChange={vi.fn()} onToggleStar={vi.fn(async () => true)}
+        onRequestOpen={() => { open = true; rerender(); }} onClose={onClose} articles={articles}
         onRate={vi.fn()} onCite={vi.fn()} notify={vi.fn()} onAsk={vi.fn()} />;
     }
     const { host } = harness.mount(<QueryClientProvider client={new QueryClient()}><Probe /></QueryClientProvider>);

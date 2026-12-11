@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReaderView, SearchHitBlocksView } from "../../lib/api";
+import { createArticleState } from "../../lib/articleState";
 import { createApiStub, type ApiStub } from "../../test/api";
 import { deferred } from "../../test/deferred";
 import { ARTICLE_A, ARTICLE_B, TWO_ARTICLE_PAGE, readerView } from "../../test/fixtures/reader";
@@ -29,7 +30,8 @@ afterEach(() => {
 
 /** 三个单元脱离 React：根壳回调只记录调用，叠层开合与装配层一样经 `setOpen` 告诉单元。 */
 function setup() {
-  const units = createReaderUnits(new QueryClient());
+  const articles = createArticleState();
+  const units = createReaderUnits(new QueryClient(), articles);
   const ports: ReaderPorts = {
     open: false,
     nav: { articles: TWO_ARTICLE_PAGE.articles, hasMore: false, loadMore: async () => {} },
@@ -38,10 +40,7 @@ function setup() {
     onExit: vi.fn(),
     onClosed: vi.fn(),
     onReading: vi.fn(),
-    onReadChange: vi.fn(),
-    onToggleStar: vi.fn(async () => true),
     onRate: vi.fn(),
-    onDislike: vi.fn(),
     onCite: vi.fn(),
     notify: vi.fn(),
     finishReading: vi.fn(),
@@ -51,21 +50,25 @@ function setup() {
   };
   units.connect(ports);
   const stop = units.mount();
-  return { units, ports, stop };
+  return { units, ports, stop, articles };
 }
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
 it("pushes the article being read and hands the list return and dismissed rows back when the overlay closes", async () => {
   box.stub!.handle("openArticle", id => readerView(id));
-  const { units, ports, stop } = setup();
+  box.stub!.handle("rate", () => ({ up: false, previous: 0, previous_at: 0, suggested_rule_id: null }));
+  const { units, ports, stop, articles } = setup();
   await units.handle.openArticle(ARTICLE_A, { returnToList: true });
   expect(ports.onReading).toHaveBeenLastCalledWith(ARTICLE_A);
   expect(units.session.getSnapshot().session?.view.id).toBe(ARTICLE_A);
 
   // 在篇目里踩掉另一篇：只记反馈、收起那一行，不换篇。
   await units.drawer.rateInList(ARTICLE_B);
-  expect(ports.onDislike).toHaveBeenCalledWith(expect.objectContaining({ id: ARTICLE_B }));
+  await flush();
+  expect(box.stub!.callCount("rate")).toBe(1);
+  expect(articles.get(ARTICLE_B).feedback).toBe(-1);
+  expect(ports.onRate).not.toHaveBeenCalled();
   expect(units.drawer.dismissedIds()).toEqual([ARTICLE_B]);
   expect(units.session.getSnapshot().session?.view.id).toBe(ARTICLE_A);
 
@@ -82,7 +85,7 @@ it("shows the opening skeleton only after the late-open delay and drops the resu
   vi.useFakeTimers();
   const opening = deferred<ReaderView>();
   box.stub!.handle("openArticle", () => opening.promise);
-  const { units, ports, stop } = setup();
+  const { units, ports, stop, articles } = setup();
   const pending = units.handle.openArticle(ARTICLE_A);
   expect(units.session.getSnapshot().opening).toMatchObject({ id: ARTICLE_A, late: false });
   vi.advanceTimersByTime(249);
@@ -97,7 +100,7 @@ it("shows the opening skeleton only after the late-open delay and drops the resu
   await pending;
   expect(units.session.getSnapshot().session).toBeNull();
   // 打开动作在宿主已完成：列表照样按原文同步已读。
-  expect(ports.onReadChange).toHaveBeenCalledWith(ARTICLE_A, true);
+  expect(articles.get(ARTICLE_A).read).toBe(true);
   stop();
 });
 

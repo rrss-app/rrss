@@ -15,6 +15,7 @@ import type { ReadSessionVia } from "../../bindings";
 import { LIBRARY_FIXTURE_EN } from "../../components/BlockView";
 import { i18n, useTranslation } from "../../i18n";
 import { onEmbedCover, onMediaReady, type ArticleView, type CitationView } from "../../lib/api";
+import type { ArticleState } from "../../lib/articleState";
 import { parseDocument } from "../../lib/blockIr";
 import { WebLinksContext } from "../../lib/webLinks";
 import { settingsSchemaOptions } from "../../settings/settingsQuery";
@@ -58,14 +59,13 @@ export type ReaderHostProps = {
   onClosed?: (closed: ReaderClosed) => void;
   /** 正在读的那篇换了（关闭时为 `null`）：搜索回选按它定位。 */
   onReading?: (articleId: number | null) => void;
-  /** 列表同步：宿主已在打开时标记已读，或用户在阅读器里标回未读。 */
-  onReadChange: (id: number, read: boolean) => void;
-  /** 收藏动作由应用层执行（列表与刷新随之更新）；返回是否成功。 */
-  onToggleStar: (id: number, starred: boolean) => Promise<boolean>;
-  /** `changed`：撤销这次评分或取消赞之后的评分（1 赞、-1 踩、0 没有）。返回 `true` 表示已按 `up` 记下。 */
-  onRate: (article: ArticleView, up: boolean, changed?: (feedback: number) => void) => void | Promise<boolean>;
-  /** `x` 与篇目里的踩：只记反馈、不弹规则建议；未提供时退回 `onRate`。 */
-  onDislike?: (article: ArticleView) => void | Promise<boolean>;
+  /** 阅读工具与文末的赞 / 踩：交给评分流程（可撤销的提示与规则建议）。`x` 与篇目里的踩由阅读器自己记。 */
+  onRate: (article: ArticleView, up: boolean) => void;
+  /**
+   * 已读、收藏、评分与收录经它写入并订阅，焦点、栏目、订阅与搜索随之一致。
+   * 缺省是应用内唯一的文章状态；只在挂载时读取一次，测试可另建实例注入。
+   */
+  articles?: ArticleState;
   onCite: (chip: CitationView) => void;
   citationTray?: ReactNode;
   onTrayEscape?: () => boolean;
@@ -102,7 +102,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const { open, dismissible, shortcuts, inert, style, nav } = props;
   const { t } = useTranslation("reader");
   const queryClient = useQueryClient();
-  const [units] = useState(() => createReaderUnits(queryClient));
+  const [units] = useState(() => createReaderUnits(queryClient, props.articles));
   const webLinks = useContext(WebLinksContext);
   const state = useReaderSession(units);
   const { session, mode } = state;
@@ -189,7 +189,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   units.connect({
     open, nav, listVia: props.listVia, listTitle: props.listTitle,
     onRequestOpen: props.onRequestOpen, onClose: props.onClose, onExit: props.onExit, onClosed: props.onClosed, onReading: props.onReading,
-    onReadChange: props.onReadChange, onToggleStar: props.onToggleStar, onRate: props.onRate, onDislike: props.onDislike, onCite: props.onCite,
+    onRate: props.onRate, onCite: props.onCite,
     onOpenUrl: props.onOpenUrl, onShowFeed: props.onShowFeed, onTranslateSettings: props.onTranslateSettings,
     onContinueAsking: props.onContinueAsking, onTrayEscape: props.onTrayEscape, notify: props.notify,
     extract: webLinks?.extract,

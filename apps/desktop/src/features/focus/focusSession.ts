@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { api, type ArticleView, type FeedTree, type FocusPage, type SearchQuery } from "../../lib/api";
 import { articleState, type ArticleChange, type ArticleState, type RowField } from "../../lib/articleState";
-import { trackEvent } from "../../lib/signals";
+import { starArticle } from "../../lib/articleActions";
 import { byRank, createFirstRead, createGeneration, createHiddenSync } from "../../lib/listLifecycle";
 import { applyStarToFocusPage, flattenFeeds, focusBlocks, focusExcludes, mergeFocusPage, mergeLowerArrivals, promoteArrivals, refreshFocusRows, rowKey } from "../../lib/focusUtils";
 import { i18n } from "../../i18n";
@@ -10,7 +10,7 @@ import { isTauri, PREVIEW_FOCUS } from "../../lib/preview";
 import { FALLBACK_RANKING, type RankingToggle } from "../../components/FocusPane";
 import type { SpotAction, SpotResult, SpotReview } from "../../components/SpotCheckReveal";
 import { refreshProblem, waitForRefresh } from "./refreshOperation";
-import { createDislikes, type RatingWrite } from "./dislikes";
+import { createDislikes } from "./dislikes";
 import type { DislikeAction, DislikeState } from "../../components/DislikeVeil";
 
 // 约一张普通卡片的高度（px）；超过此距离视为已离开列表顶部。
@@ -113,6 +113,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   const resetNavigation = () => { dismissedIds.clear(); navigationReset += 1; };
   // 阅读器正在看的文章：阅读期间任何重读都把它留在原位，上下篇、踩和篇目才找得到当前篇。
   let readingId: number | null = null;
+  // 阅读器开在本列表上（本列表是上下篇所属的列表）：从打开到交还返回定位。
+  let readerOver = false;
   let keptReading = false;
   const keepReading = (page: FocusPage, previous: FocusPage | null): FocusPage => {
     keptReading = false;
@@ -171,6 +173,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       const fill = rows.filter((next) => !shown.has(rowKey(next)));
       publish({ page: visiblePage({ ...page, articles: [...articles.slice(0, start), ...fill, ...articles.slice(at + 1)] }) });
     },
+    rate: (id, feedback, request) => articleStore.write(id, { feedback }, request),
     dismiss: (id) => { dismissedIds.add(id); },
     rulesChanged: () => void rulesChanged(),
     notify: (notice) => { if (active) notify(notice); },
@@ -318,7 +321,11 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     return reload();
   }
 
-  /** 文章状态的订阅回调：行合并上新状态；单篇写入触发本列表的视图副作用（抽查揭示、收藏范围重读）。 */
+  /**
+   * 文章状态的订阅回调：行合并上新状态；单篇写入触发本列表的视图副作用——打开揭示抽查卡；
+   * 收藏范围里收藏变了就地增删并重读；其他范围里，阅读器开在本列表上时收藏了列表外的一篇（从搜索、链接等打开的）
+   * 也重读（栏目保活隐藏时只记脏，切回后补一次后台更新）。卡片上的收藏总在列表内，不重读。
+   */
   function articlesChanged(changes: readonly ArticleChange[]) {
     if (state.page) {
       const page = withState(state.page);
@@ -327,10 +334,12 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     for (const { id, patch, kind } of changes) {
       if (kind !== "write") continue;
       if (patch.read) revealSpotCheck(id, true);
-      if (patch.starred !== undefined && state.page?.list_scope === "starred") {
-        publish({ page: applyStarToFocusPage(state.page, id, patch.starred) });
+      const page = state.page;
+      if (patch.starred === undefined || !page) continue;
+      if (page.list_scope === "starred") {
+        publish({ page: applyStarToFocusPage(page, id, patch.starred) });
         void reload();
-      }
+      } else if (patch.starred && readerOver && !page.articles.some((row) => row.row_kind === 0 && row.id === id) && !hiddenSync.defer("background")) void reload();
     }
   }
 
@@ -419,26 +428,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     publish({ page: visiblePage(latest), dataRevision: state.dataRevision + 1, loadingMore: false, moreError: "" });
   }
 
-  async function toggleStar(id: number, starred: boolean) {
-    const next = !starred;
-    try {
-      await articleStore.write(id, { starred: next }, () => api.starArticle(id, next));
-      trackEvent(id, next ? "star" : "unstar");
-      if (!active) return true;
-      // 收藏范围的重读在文章状态的订阅回调里；其他范围收藏了列表外的一篇时重读本列表。
-      if (next && state.page?.list_scope !== "starred" && !state.page?.articles.some((row) => row.row_kind === 0 && row.id === id)) await reload();
-      notify({ message: i18n.t(next ? "session.starred" : "session.unstarred", { ns: "focus" }) });
-      return true;
-    } catch (err) {
-      if (active) notify({ message: formatNotice(i18n.t("session.starFailed", { ns: "focus" }), err) });
-      return false;
-    }
-  }
-
-  /** 已在宿主落库的单篇已读变化（阅读器打开、改回未读）记入文章状态；各列表经订阅合并。 */
-  function setRead(id: number, read: boolean) {
-    articleStore.set(id, { read });
-  }
+  /** 卡片上的收藏：列表的视图副作用在文章状态的订阅回调里；会话停止后不再提示。 */
+  const toggleStar = (id: number, starred: boolean) => starArticle(id, !starred, (notice) => { if (active) notify(notice); }, articleStore);
 
   async function markAllRead() {
     const gen = list.current();
@@ -509,6 +500,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   async function readerClosed(id?: number | null, dismissed: number[] = []) {
     const sequence = returns.next();
     readingId = null;
+    readerOver = false;
     // 返回目标按收起前的顺序找（当前篇可能刚被踩掉）；本次踩掉的行与入口无关（含搜索打开），随后一并收起。
     const before = state.page?.articles.filter(row => row.row_kind === 0) ?? [];
     if (dismissed.length) {
@@ -555,14 +547,14 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     stop() { dislikes.commitAll(); active = false; hiddenSync.clear(); refreshController?.abort(); list.next(); moreRequest = null; detachArticles?.(); detachArticles = undefined; },
     /** 保活隐藏时后台更新与唤回只记脏；切回可见后等首次读取结束再按记下的最高一档补一次。 */
     setVisible: hiddenSync.setVisible,
-    /** 卡片上的点踩操作：原地虚化、可撤销，到时换成下一条候选。 */
-    dislike(row: ArticleView, write: RatingWrite) {
+    /** 卡片上的点踩操作：原地虚化、可撤销，到时换成下一条候选。评分经文章状态写入。 */
+    dislike(row: ArticleView) {
       if (!active) return Promise.resolve(false);
       if (row.spot_check) revealSpotCheck(row.id, false);
-      return dislikes.start(row, write);
+      return dislikes.start(row);
     },
     dislikeAction: (id: number, action: DislikeAction) => dislikes.act(id, action),
-    reload, feedsChanged, backgroundChanged, adoptLatest, loadMore, toggleStar, setRead, markAllRead, markGroupRead, refresh, revealSpotCheck, decideSpotCheck,
+    reload, feedsChanged, backgroundChanged, adoptLatest, loadMore, toggleStar, markAllRead, markGroupRead, refresh, revealSpotCheck, decideSpotCheck,
     startBrowsing, showNew: () => adoptPending(true),
     setVisibleEnd(index: number) { visibleEnd = index; },
     bindViewport(readTop: () => number, resetTop: () => void) {
@@ -635,9 +627,6 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       publish({ page: { ...page, articles: page.articles.map((row) => row.row_kind === 1 && row.cluster_id === clusterId ? { ...row, cluster_fresh: undefined } : row) } });
     },
     findArticle: (id: number): ArticleView | undefined => state.page?.articles.find((row) => row.row_kind === 0 && row.id === id),
-    /** 评分变了（赞、踩、撤销、取消赞）：记入文章状态，卡片上的标记随之改，不重读列表。`0` 表示没有评分。 */
-    setFeedback: (id: number, feedback: number) => articleStore.set(id, { feedback }),
-    setStarred: (id: number, starred: boolean) => articleStore.set(id, { starred }),
     /** 换栏目范围：重载首页。未启动时只记下范围，等 start 再读。 */
     setFeedScope(next: string) {
       const normalized = next && next !== "all" ? next : "";
@@ -651,7 +640,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     },
     getNavigation: () => ({ expandedCluster: state.expandedCluster, articles: state.page?.articles ?? [], hasMore: !state.loading && list.isLoaded() && !!state.page?.has_more, loadingMore: state.loadingMore, scope: state.page?.list_scope, revision: state.revision, reset: navigationReset }),
     readerClosed,
-    readerOpened() { startBrowsing(); returns.next(); publish({ readerReturn: null }); },
+    readerOpened() { readerOver = true; startBrowsing(); returns.next(); publish({ readerReturn: null }); },
     /** 阅读器显示了列表里的某篇；`null` 表示当前篇不来自列表（简报、对话）。 */
     readerAt(id: number | null) { readingId = id; if (id !== null) readerVisited.add(id); },
     clearReaderReturn() { publish({ readerReturn: null }); },
