@@ -229,7 +229,7 @@ function DesktopShell() {
   const openColumn = useCallback((id: string) => { void column.setFeedScope(id); nav.openColumn(id); }, [column, nav]);
   const openSubscribe = useCallback(() => intents.openAddFeed(), [intents]);
   // 订阅或导入后：焦点与订阅视图拿同一棵新树。
-  const feedsChanged = useCallback((tree?: FeedTree) => { void focus.feedsChanged(tree); void feedsSession.refresh(); }, [focus, feedsSession]);
+  const feedsChanged = useCallback(() => { void focus.feedsChanged(); void feedsSession.refresh(); }, [focus, feedsSession]);
   const openConnectModel = useCallback(() => intents.openSettings({ tab: "model", connect: true }), [intents]);
   const openFeedFromCard = useCallback((feedId: number) => { void feedsSession.setScope(`feed:${feedId}`); nav.setView("feeds"); }, [feedsSession, nav]);
   const conversationSource = useCallback(() => {
@@ -483,10 +483,7 @@ function DesktopShell() {
     {seeds.feedEdit && stack.includes("feed-edit") && <div className="settings-dialog-scrim" style={layer("feed-edit")} inert={modalTop !== "feed-edit"}>
       <div ref={feedEditRootRef} className="panel settings-dialog quick-feed-dialog" role="dialog" aria-modal={modalTop === "feed-edit"} aria-labelledby="feed-edit-title">
         <QuickFeedSettings feed={seeds.feedEdit} active={modalTop === "feed-edit"} onAsk={intents.ask} onEditStateChange={onSettingsEditStateChange}
-          onClose={overlays.closeTopWithoutGuard} onChanged={tree => {
-            void focus.feedsChanged(tree);
-            void feedsSession.refresh();
-          }} />
+          onClose={overlays.closeTopWithoutGuard} onChanged={feedsChanged} />
       </div>
     </div>}
     {stack.includes("add-feed") && <AddFeedDialog rootRef={addFeedRootRef} style={layer("add-feed")} inert={modalTop !== "add-feed"} active={modalTop === "add-feed"}
@@ -530,7 +527,7 @@ function DesktopShell() {
     {shownToast.value && <Toast message={shownToast.value.message} holdMs={shownToast.value.holdMs} actionLabel={shownToast.value.actionLabel}
       onAction={shownToast.value.onAction} secondaryLabel={shownToast.value.secondaryLabel} onSecondary={shownToast.value.onSecondary}
       leaving={shownToast.leaving} onDismiss={() => setToast(null)} />}
-    <FocusCommandPalette focus={focus} rootRef={searchRootRef} open={commandPaletteOpen} topmost={modalTop === "search"} keepAlive={searchNav.away} returnTo={searchNav.returnId}
+    <FocusCommandPalette rootRef={searchRootRef} open={commandPaletteOpen} topmost={modalTop === "search"} keepAlive={searchNav.away} returnTo={searchNav.returnId}
       region={stack.length === 0 ? "main" : "window"}
       onClose={closeSearch} onSearch={focus.search} onHitBlocks={api.searchHitBlocks}
       onReadingMinutes={readPreviewMinutes}

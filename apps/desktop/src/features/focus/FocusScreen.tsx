@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { useQuery } from "@tanstack/react-query";
 import { FocusPane } from "../../components/FocusPane";
 import type { SignalSurface } from "../../bindings";
-import { api, copyText, type ArticleView, type CitationView, type FeedTree, type FeedView } from "../../lib/api";
+import { api, copyText, type ArticleView, type CitationView, type FeedView } from "../../lib/api";
 import { feedQueryOptions } from "../../lib/feedQuery";
 import { useTranslation } from "../../i18n";
 import { trackEvent } from "../../lib/signals";
@@ -41,7 +41,7 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   onManageModels?: () => void;
   notify: (notice: FocusNotice) => void;
   /** 空库版面里订阅或导入后：新订阅树交给焦点与订阅视图。缺省只重读本列表。 */
-  onFeedsChanged?: (tree?: FeedTree) => void;
+  onFeedsChanged?: () => void;
   /** 起步清单「连接模型」：打开与「设置 → 模型 → 添加连接」相同的弹层。 */
   onConnectModel?: () => void;
   /** 源发现「页面打不开」的「网络设置」。 */
@@ -63,7 +63,7 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   const firstFetch = useFirstFetch(subscribed, feedsPaused);
   const checklist = useOnboardingSettings(notify);
   const welcomeShown = !column && !!tree && state.page !== null && subscribed.length === 0 && !hasSavedPages(tree) && !state.page.articles.length;
-  const feedsChanged = (next?: FeedTree) => { if (onFeedsChanged) onFeedsChanged(next); else void session.feedsChanged(next); };
+  const feedsChanged = () => { if (onFeedsChanged) onFeedsChanged(); else void session.feedsChanged(); };
   const onboarding = {
     onConnectModel: onConnectModel ?? (() => onManageModels?.()),
     onManageModels: () => onManageModels?.(),

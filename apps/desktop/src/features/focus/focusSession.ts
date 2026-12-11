@@ -315,8 +315,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     return reload();
   }
 
-  /** 改名、移动和退订也改变文章标题、规则作用域或列表内容。新树已在查询缓存里，参数只为兼容现有调用方。 */
-  function feedsChanged(_tree?: FeedTree) {
+  /** 改名、移动和退订也改变文章标题、规则作用域或列表内容；新树已在查询缓存里，这里只重读列表。 */
+  function feedsChanged() {
     if (!active) return;
     return reload();
   }

@@ -44,7 +44,7 @@ function withSettings(state: ShellIntentState, next: Partial<SettingsIntent>): S
 }
 
 /** 设置种子：只写给出的字段。 */
-export function seedSettings(state: ShellIntentState, seed: SettingsSeed): ShellIntentState {
+function seedSettings(state: ShellIntentState, seed: SettingsSeed): ShellIntentState {
   return withSettings(state, {
     ...(seed.tab ? { tab: seed.tab } : {}),
     ...(seed.anchor ? { anchor: seed.anchor } : {}),
@@ -54,13 +54,13 @@ export function seedSettings(state: ShellIntentState, seed: SettingsSeed): Shell
 }
 
 /** 设置里切页签（已过离开守卫）：「添加连接」种子只对打开时的模型页有效。 */
-export const switchSettingsTab = (state: ShellIntentState, tab: SettingsTabId) => withSettings(state, { tab, connect: false });
+const switchSettingsTab = (state: ShellIntentState, tab: SettingsTabId) => withSettings(state, { tab, connect: false });
 
 /** 叠层用掉了种子。 */
-export const consumeSeed = (state: ShellIntentState, seed: Seed) => withSettings(state, EMPTY[seed]);
+const consumeSeed = (state: ShellIntentState, seed: Seed) => withSettings(state, EMPTY[seed]);
 
 /** 叠层关闭后清掉只对这次打开有效的种子；页签与站点规则种子留着（后者由网页阅读页用掉）。 */
-export function clearOnClose(state: ShellIntentState, overlay: string): ShellIntentState {
+function clearOnClose(state: ShellIntentState, overlay: string): ShellIntentState {
   if (overlay === "settings") return withSettings(state, { connect: false, anchor: undefined });
   if (overlay === "feed-edit" && state.feedEdit) return { ...state, feedEdit: null };
   return state;

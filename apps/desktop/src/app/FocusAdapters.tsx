@@ -51,8 +51,8 @@ export function FocusColumnScreen({ feeds, scope, name, ...props }: Omit<Compone
   return <FocusScreen {...props} surface="focus_column" column={heading} />;
 }
 
-/** 搜索浮层的来源筛选直读订阅树查询缓存，只在打开或保活期间取值，关闭时树变化不重渲染。`focus` 只为兼容根壳现有传参。 */
-export function FocusCommandPalette({ focus: _focus, ...props }: Omit<ComponentProps<typeof CommandPalette>, "feeds"> & { focus?: FocusSession }) {
+/** 搜索浮层的来源筛选直读订阅树查询缓存，只在打开或保活期间取值，关闭时树变化不重渲染。 */
+export function FocusCommandPalette(props: Omit<ComponentProps<typeof CommandPalette>, "feeds">) {
   const alive = !!(props.open || props.keepAlive);
   const feeds = useQuery({ ...feedQueryOptions(), enabled: alive, select: alive ? flattenFeeds : noFeeds }).data ?? EMPTY_FEEDS;
   return <CommandPalette {...props} feeds={feeds} />;
@@ -70,7 +70,7 @@ export function FocusSettings({ focus, intents, onTab, ...props }: Omit<Componen
   const ranking = useFocusRanking(focus);
   const seed = useSyncExternalStore(intents.subscribe, () => intents.getSnapshot().settings);
   return <SettingsPanel {...props} ranking={ranking} onRanking={focus.setRanking}
-    onChanged={(tree) => void (tree ? focus.feedsChanged(tree) : focus.reload())}
+    onChanged={(tree) => void (tree ? focus.feedsChanged() : focus.reload())}
     tab={seed.tab} onTab={(next) => { if (next !== seed.tab) onTab(next); }}
     siteRuleSeed={seed.siteRule} onSiteRuleSeedUsed={intents.consumeSiteRule}
     connectSeed={seed.connect} onConnectSeedUsed={intents.consumeConnect}
