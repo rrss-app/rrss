@@ -8,7 +8,8 @@ import { useTranslation } from "../i18n";
 import type { FeedView } from "../lib/api";
 import { feedQueryOptions } from "../lib/feedQuery";
 import { flattenFeeds } from "../lib/focusUtils";
-import { SettingsPanel } from "../settings/SettingsPanel";
+import { SettingsPanel, type SettingsTabId } from "../settings/SettingsPanel";
+import type { ShellIntents } from "./shellIntents";
 
 /** 阅读器的上下篇跟随打开它的列表：主焦点、栏目或订阅时间线。 */
 export type ReaderList = "focus" | "column" | "feeds";
@@ -57,8 +58,21 @@ export function FocusCommandPalette({ focus: _focus, ...props }: Omit<ComponentP
   return <CommandPalette {...props} feeds={feeds} />;
 }
 
-export function FocusSettings({ focus, ...props }: Omit<ComponentProps<typeof SettingsPanel>, "ranking" | "onRanking" | "onChanged"> & { focus: FocusSession }) {
+type SeededProps = "tab" | "onTab" | "siteRuleSeed" | "onSiteRuleSeedUsed" | "connectSeed" | "onConnectSeedUsed" | "anchorSeed" | "onAnchorSeedUsed";
+
+/**
+ * 设置叠层：排序开关取焦点会话；页签与种子（站点规则、添加连接、锚点）自己从跨功能意图读取并用掉。
+ * `onTab` 只在换到别的页签时调用，由根壳套上离开守卫后再经 `intents.switchSettingsTab` 切换。
+ */
+export function FocusSettings({ focus, intents, onTab, ...props }: Omit<ComponentProps<typeof SettingsPanel>, "ranking" | "onRanking" | "onChanged" | SeededProps> & {
+  focus: FocusSession; intents: ShellIntents; onTab: (tab: SettingsTabId) => void;
+}) {
   const ranking = useFocusRanking(focus);
-  return <SettingsPanel {...props} ranking={ranking} onRanking={focus.setRanking} 
-    onChanged={(tree) => void (tree ? focus.feedsChanged(tree) : focus.reload())} />;
+  const seed = useSyncExternalStore(intents.subscribe, () => intents.getSnapshot().settings);
+  return <SettingsPanel {...props} ranking={ranking} onRanking={focus.setRanking}
+    onChanged={(tree) => void (tree ? focus.feedsChanged(tree) : focus.reload())}
+    tab={seed.tab} onTab={(next) => { if (next !== seed.tab) onTab(next); }}
+    siteRuleSeed={seed.siteRule} onSiteRuleSeedUsed={intents.consumeSiteRule}
+    connectSeed={seed.connect} onConnectSeedUsed={intents.consumeConnect}
+    anchorSeed={seed.anchor} onAnchorSeedUsed={intents.consumeAnchor} />;
 }

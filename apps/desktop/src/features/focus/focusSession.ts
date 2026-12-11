@@ -425,7 +425,10 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     pendingPage = null;
     adoptBase(latest);
     viewport?.resetTop();
-    publish({ page: visiblePage(latest), dataRevision: state.dataRevision + 1, loadingMore: false, moreError: "" });
+    publish({
+      page: visiblePage(latest), revision: state.revision + 1, dataRevision: state.dataRevision + 1,
+      loadingMore: false, moreError: "", readerReturn: null,
+    });
   }
 
   /** 卡片上的收藏：列表的视图副作用在文章状态的订阅回调里；会话停止后不再提示。 */

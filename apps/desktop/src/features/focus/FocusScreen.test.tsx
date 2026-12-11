@@ -94,3 +94,50 @@ it("keeps later pages and the scroll position when a cluster expands, then resto
   expect(host.textContent).toContain("续页文章");
   expect(session.getSnapshot().expandedCluster).toBeNull();
 });
+
+it("syncs the scroll position to top on adoptLatest, both while visible and after returning from hidden", async () => {
+  const initial = { ...TWO_ARTICLE_PAGE, articles: Array.from({ length: 16 }, (_, i) => focusRow(i + 1, `Item ${i + 1}`)) };
+  const fresh = { ...TWO_ARTICLE_PAGE, articles: [focusRow(901, "Fresh 1"), focusRow(902, "Fresh 2"), ...initial.articles] };
+  const notify = vi.fn();
+  const session = createFocusSession(notify);
+  vi.spyOn(api, "feeds").mockResolvedValue({ folders: [], uncategorized: [], folder_combo: [] });
+  const focus = vi.spyOn(api, "focus").mockResolvedValueOnce(initial).mockResolvedValue(fresh);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(560);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1024);
+  function Screen() {
+    const [active, setActive] = useState(true);
+    return <><button onClick={() => setActive(!active)}>toggle-view</button><FocusScreen session={session} active={active} shortcuts={active}
+      onOpen={() => {}} onCite={() => {}} onRate={() => {}} onOpenDigest={() => {}} onOpenSearch={() => {}} onOpenFeed={() => {}} notify={notify} /></>;
+  }
+  const { host } = harness.mount(withQueries(<Screen />));
+  await harness.flush();
+
+  const scroll = host.querySelector<HTMLElement>(".scroll")!;
+  const events: number[] = [];
+  scroll.addEventListener("scroll", () => events.push(scroll.scrollTop));
+  scroll.scrollTop = 1200;
+  act(() => { scroll.dispatchEvent(new Event("scroll")); });
+  events.length = 0;
+
+  // Visible adoptLatest resets scrollTop to 0 and dispatches scroll immediately so the virtualizer clears its offset before rendering the prepended rows.
+  const revBefore = session.getSnapshot().revision;
+  await act(async () => { await session.adoptLatest(); });
+  await harness.flush();
+  expect(events).toContain(0);
+  expect(scroll.scrollTop).toBe(0);
+  expect(session.getSnapshot().revision).toBe(revBefore + 1);
+  expect(session.getSnapshot().page?.articles[0].id).toBe(901);
+
+  // Hidden adoptLatest (main Focus hidden under another view): returning to Focus lands at top instead of restoring the old scroll offset.
+  scroll.scrollTop = 800;
+  act(() => { scroll.dispatchEvent(new Event("scroll")); });
+  clickText(host, "toggle-view");
+  await harness.flush();
+  focus.mockResolvedValueOnce({ ...fresh, articles: [focusRow(903, "Fresh 3"), ...fresh.articles] });
+  await act(async () => { await session.adoptLatest(); });
+  await harness.flush();
+  clickText(host, "toggle-view");
+  await harness.flush();
+  expect(scroll.scrollTop).toBe(0);
+  expect(session.getSnapshot().page?.articles[0].id).toBe(903);
+});

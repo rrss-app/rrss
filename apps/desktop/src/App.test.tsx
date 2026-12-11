@@ -1,7 +1,7 @@
 import { aiPageFixture, bindingsFixture } from "./test/fixtures/settings";
 import { act } from "react";
 import { notifyManager } from "@tanstack/react-query";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App";
 import { api, type ArticleView, type DiagnosticsPage } from "./lib/api";
 import { PREVIEW_DIGESTS, PREVIEW_FEEDS, PREVIEW_FOCUS } from "./lib/preview";
@@ -286,4 +286,67 @@ it("runs reader translation with T and lets its tool menu consume Escape first",
   pressKey("Escape", {}, tools.querySelector("summary")!);
   expect(tools.open).toBe(false);
   expect(host.querySelector(".reader-stage")).not.toBeNull();
+});
+
+const feedsText = (key: "sidebar.settings" | "view.digest" | "view.feeds") => i18n.t(key, { ns: "feeds" });
+const clickNav = (host: HTMLElement, key: "view.digest" | "view.feeds") =>
+  click([...host.querySelectorAll(".nav-item")].find((item) => item.textContent?.includes(feedsText(key))));
+const openSettings = (host: HTMLElement) => clickText(host, feedsText("sidebar.settings"));
+
+it("feeds keeps the view it was entered from and Escape goes back there", async () => {
+  const { host } = harness.mount(<App />);
+  await flush();
+  clickNav(host, "view.digest");
+  await flush();
+  clickNav(host, "view.feeds");
+  await flush();
+  expect(host.querySelector(".feeds-back")?.textContent).toBe(feedsText("view.digest"));
+  // 简报保活：切走只隐藏不卸载。
+  expect(host.querySelector(".digest")).not.toBeNull();
+  pressKey("Escape");
+  await flush();
+  expect(host.querySelector(".feeds-back")).toBeNull();
+  expect(host.querySelector(".composer")).not.toBeNull();
+  expect(host.querySelector(".digest")).not.toBeNull();
+  // 从简报再进订阅、按返回按钮：同样回到简报。
+  clickNav(host, "view.feeds");
+  await flush();
+  click(host.querySelector(".feeds-back"));
+  await flush();
+  expect(host.querySelector(".feeds-back")).toBeNull();
+  expect(host.querySelector(".composer")).not.toBeNull();
+});
+
+it("network settings from the add-feed dialog over settings land on the proxy group once", async () => {
+  const scrolled: string[] = [];
+  // jsdom 没有 scrollIntoView：只在本用例装上，结束时拿掉。
+  Object.assign(HTMLElement.prototype, { scrollIntoView(this: HTMLElement) { scrolled.push(this.id); } });
+  onTestFinished(() => { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView; });
+  vi.spyOn(api, "discoverFeeds").mockRejectedValue({ kind: "page_unavailable" });
+  const { host } = harness.mount(<App />);
+  await flush();
+  openSettings(host);
+  await flush();
+  typeInto(host.querySelector<HTMLInputElement>("#subscribe-url")!, "https://site.example");
+  act(() => { host.querySelector<HTMLFormElement>(".subscribe-input-row")!.requestSubmit(); });
+  await flush();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await flush();
+  const note = host.querySelector('[data-outcome="page_unavailable"]');
+  expect(note).not.toBeNull();
+  click(note!.querySelectorAll<HTMLButtonElement>(".add-feed-note-actions button")[1]);
+  await flush();
+  // 先收起弹层，再经离开守卫切到「高级」并滚到网络代理分组。
+  expect(host.querySelector('[data-outcome="page_unavailable"]')).toBeNull();
+  expect(host.querySelector('[data-settings-tab="advanced"]')?.getAttribute("aria-current")).toBe("page");
+  expect(scrolled).toContain("advanced-network-proxy");
+  // 关掉设置再打开：停在上次的分类，锚点已清，不再滚一次。
+  click(host.querySelector("[data-settings-back]"));
+  await flush();
+  expect(host.querySelector(".settings-drawer")).toBeNull();
+  scrolled.length = 0;
+  openSettings(host);
+  await flush();
+  expect(host.querySelector('[data-settings-tab="advanced"]')?.getAttribute("aria-current")).toBe("page");
+  expect(scrolled).not.toContain("advanced-network-proxy");
 });

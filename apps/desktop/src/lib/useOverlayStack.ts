@@ -86,6 +86,9 @@ export function useOverlayStack<T extends string>(options: OverlayStackOptions<T
   }, []);
 
   const cancelLeave = useCallback(() => setPendingLeave(null), []);
+  /** 异步回调里同步读栈（与本次渲染的栈一致），调用方不必另把栈镜像进 ref。 */
+  const isOpen = useCallback((id: T) => stackRef.current.includes(id), []);
+  const isTop = useCallback((id: T) => stackRef.current.at(-1) === id, []);
 
   useEffect(() => {
     const onPop = () => {
@@ -127,6 +130,8 @@ export function useOverlayStack<T extends string>(options: OverlayStackOptions<T
     top: stack[stack.length - 1] as T | undefined,
     pendingLeave,
     open,
+    isOpen,
+    isTop,
     closeTop,
     closeTopWithoutGuard,
     requestLeave,

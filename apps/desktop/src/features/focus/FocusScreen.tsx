@@ -102,7 +102,12 @@ export const FocusScreen = memo(function FocusScreen({ session, active, shortcut
   useEffect(() => {
     const el = scrollRoot.current;
     if (!el) return;
-    const unbind = session.bindViewport(() => el.scrollTop, () => { el.scrollTop = 0; });
+    const unbind = session.bindViewport(() => el.scrollTop, () => {
+      if (el.scrollTop === 0) return;
+      el.scrollTop = 0;
+      // 同步通知虚拟列表已回顶：紧随其后的新页提交若仍按旧 scrollOffset 校正行高，会把列表拉回原处。
+      el.dispatchEvent(new Event("scroll"));
+    });
     // 回顶部的程序滚动不算浏览；监听保留到隐藏期间，状态由会话持有。
     const scrolled = () => { if (el.scrollTop > 0) session.startBrowsing(); };
     const wheeled = (event: WheelEvent) => { if (event.deltaY > 0) session.startBrowsing(); };
