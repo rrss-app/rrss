@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { api, type ArticleView, type FeedTree, type FocusPage, type SearchQuery } from "../../lib/api";
 import { articleState, type ArticleChange, type ArticleState, type RowField } from "../../lib/articleState";
 import { trackEvent } from "../../lib/signals";
+import { byRank, createFirstRead, createGeneration, createHiddenSync } from "../../lib/listLifecycle";
 import { applyStarToFocusPage, flattenFeeds, focusBlocks, focusExcludes, mergeFocusPage, mergeLowerArrivals, promoteArrivals, refreshFocusRows, rowKey } from "../../lib/focusUtils";
 import { i18n } from "../../i18n";
 import { formatNotice } from "../../lib/notice";
@@ -15,6 +16,9 @@ import type { DislikeAction, DislikeState } from "../../components/DislikeVeil";
 // 约一张普通卡片的高度（px）；超过此距离视为已离开列表顶部。
 const BROWSING_SCROLL_THRESHOLD = 88;
 const ROW_FIELDS: readonly RowField[] = ["read", "starred", "feedback"];
+// 隐藏期间待补的同步方式，高的一档包含低的：后台更新 < 短时唤回提示 < 长时唤回直接采用。
+const SYNC_RANK = { background: 1, "restore-banner": 2, "restore-adopt": 3 } as const;
+type SyncMode = keyof typeof SYNC_RANK;
 
 export type FocusNotice = { message: string; holdMs?: number; actionLabel?: string; onAction?: () => void; secondaryLabel?: string; onSecondary?: () => void };
 export type FocusSnapshot = {
@@ -55,22 +59,26 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     dislikes: {},
   };
   const listeners = new Set<() => void>();
-  let generation = 0;
-  let returnSequence = 0;
-  let pageGeneration = -1;
+  // 列表代际：整页重读、采用新内容与停止各开一代；续页、后台更新、返回定位都以它判迟到。
+  const list = createGeneration();
+  const returns = createGeneration();
+  const expansions = createGeneration();
+  const backgroundReads = createGeneration();
   let requestedCluster: number | null = null;
-  let expandTicket = 0;
   // 展开前标题行后面的那篇代表；`null` 表示当时没有代表文章。
   const representatives = new Map<number, ArticleView | null>();
   const articleStore = options?.articles ?? articleState;
   let detachArticles: (() => void) | undefined;
   let active = false;
-  let visible = true;
-  // 隐藏期间只记下待补的同步方式；补拉只重读列表。
-  let pendingSync: "background" | "restore-banner" | "restore-adopt" | null = null;
+  const firstRead = createFirstRead();
+  // 隐藏期间只记下待补的同步方式；补拉只重读列表，订阅树由查询缓存提供。
+  const hiddenSync = createHiddenSync<SyncMode>({
+    ready: firstRead.settled,
+    merge: byRank(SYNC_RANK),
+    run: (mode) => { if (mode === "restore-adopt") void adoptLatest(); else void backgroundChanged({ autoAdopt: mode === "background" }); },
+  });
   let browsingStarted = false;
   let visibleEnd = 0;
-  let backgroundTicket = 0;
   let pendingPage: FocusPage | null = null;
   let pendingIds = new Set<number>();
   // 当前列表读出时库里最大的文章 id：后台更新只把更大的（之后入库的）当新内容。
@@ -135,7 +143,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     state.pendingNew = pendingPage ? pendingIds.size : 0;
     listeners.forEach((listener) => listener());
   };
-  const owns = (gen: number) => active && gen === generation;
+  const owns = (gen: number) => active && list.isCurrent(gen);
   const dislikes = createDislikes({
     read: () => state.dislikes,
     write: (next) => publish({ dislikes: next }),
@@ -143,7 +151,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       const page = state.page;
       // 展开组里的成员只收起，不补位。
       if (!page?.has_more || (row.cluster_id && row.cluster_id === state.expandedCluster)) return [];
-      const gen = generation;
+      const gen = list.current();
       const { excludeIds, excludeClusterIds } = focusExcludes(page.articles);
       const more = await focusQuery(state.expandedCluster, { excludeIds, excludeClusterIds, more: true });
       if (!owns(gen)) return [];
@@ -250,9 +258,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
 
   async function reload(resetBrowsing = true) {
     dislikes.commitAll();
-    const gen = ++generation;
+    const gen = list.next();
     pendingPage = null;
-    pendingSync = null;
+    hiddenSync.clear();
     if (resetBrowsing) { browsingStarted = false; readerVisited.clear(); }
     moreRequest = null;
     publish({ readerReturn: null, loading: true, loadingMore: false, moreError: "", revision: state.revision + 1 });
@@ -262,7 +270,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     try {
       const page = await readPage(requestedCluster);
       if (owns(gen)) {
-        pageGeneration = gen;
+        list.markLoaded(gen);
         ingestedThrough = page.ingested_through;
         publish({ page: visiblePage(keepReading(page, state.page)), expandedCluster: requestedCluster });
       }
@@ -278,8 +286,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   function loadMore(): Promise<void> {
     if (moreRequest) return moreRequest;
     const page = state.page;
-    if (!active || state.loading || pageGeneration !== generation || !page?.has_more) return Promise.resolve();
-    const gen = generation;
+    if (!active || state.loading || !list.isLoaded() || !page?.has_more) return Promise.resolve();
+    const gen = list.current();
     const { excludeIds, excludeClusterIds } = focusExcludes(page.articles);
     publish({ loadingMore: true, moreError: "" });
     const request = (async () => {
@@ -326,29 +334,22 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     }
   }
 
-  const SYNC_RANK = { background: 1, "restore-banner": 2, "restore-adopt": 3 } as const;
-
   /**
    * 后台静默取第一页：`autoAdopt` 为真且未开始浏览时直接采用新内容；否则就地更新并用「有 N 篇新内容」提示。
    * 主视图处于保活隐藏态时只标脏，不发起列表 IPC，切回前景后再补一次。
    */
   async function backgroundChanged(options?: { autoAdopt?: boolean }) {
     const autoAdopt = options?.autoAdopt ?? true;
-    if (!active) return;
-    if (!visible) {
-      const mode = autoAdopt ? "background" : "restore-banner";
-      if (!pendingSync || SYNC_RANK[mode] >= SYNC_RANK[pendingSync]) pendingSync = mode;
-      return;
-    }
+    if (!active || hiddenSync.defer(autoAdopt ? "background" : "restore-banner")) return;
     // 正在读的那一轮会带回最新数据；还没有列表时没有视口可保。
     if (state.loading) return;
     if (!state.page?.articles.length) return reload();
-    const gen = generation;
-    const ticket = ++backgroundTicket;
+    const gen = list.current();
+    const ticket = backgroundReads.next();
     const expanded = requestedCluster;
     let latest: FocusPage;
     try { latest = await focusQuery(expanded); } catch { return; }
-    if (!owns(gen) || ticket !== backgroundTicket || expanded !== requestedCluster || pageGeneration !== gen || !state.page || state.loading) return;
+    if (!active || !list.isLoaded(gen) || !backgroundReads.isCurrent(ticket) || expanded !== requestedCluster || !state.page || state.loading) return;
     // 查询期间也可能开始浏览；离顶部超过约一行时兜底，不能只看请求发出时的状态。
     if ((viewport?.readTop() ?? 0) > BROWSING_SCROLL_THRESHOLD) browsingStarted = true;
     latest = visiblePage(latest)!;
@@ -390,7 +391,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       }) })!;
       adoptBase(pendingPage);
     }
-    pageGeneration = ++generation;
+    list.markLoaded(list.next());
     moreRequest = null;
     pendingPage = null;
     publish({ page, dataRevision: state.dataRevision + 1, loadingMore: false, moreError: "",
@@ -402,19 +403,15 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
    * 不显示「有 N 篇新内容」；不出骨架屏。本地已读 / 收藏写入先落库再读。
    */
   async function adoptLatest() {
-    if (!active) return;
-    if (!visible) {
-      pendingSync = "restore-adopt";
-      return;
-    }
+    if (!active || hiddenSync.defer("restore-adopt")) return;
     browsingStarted = false;
     if (state.loading || !state.page?.articles.length) return reload();
-    const gen = generation;
+    const gen = list.current();
     await writes;
     let latest: FocusPage;
     try { latest = await readPage(requestedCluster); } catch { return; }
-    if (!owns(gen) || pageGeneration !== gen || state.loading) return;
-    pageGeneration = ++generation;
+    if (!active || !list.isLoaded(gen) || state.loading) return;
+    list.markLoaded(list.next());
     moreRequest = null;
     pendingPage = null;
     adoptBase(latest);
@@ -444,9 +441,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   }
 
   async function markAllRead() {
-    const requestedGeneration = generation;
+    const gen = list.current();
     await writes;
-    if (!owns(requestedGeneration) || state.loading || pageGeneration !== generation) return;
+    if (!active || !list.isLoaded(gen) || state.loading) return;
     try {
       const ids = await api.markScopeRead(feedScope || "all");
       if (!active) return;
@@ -462,7 +459,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
 
   /** 组尾「全部标为已读」：整组在范围内可见的未读一次标完，直接生效、不带撤销（2026-11-06 定稿）。 */
   async function markGroupRead(clusterId: number) {
-    const gen = generation;
+    const gen = list.current();
     if (!active) return;
     let ids: number[];
     try {
@@ -510,7 +507,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
   }
 
   async function readerClosed(id?: number | null, dismissed: number[] = []) {
-    const sequence = ++returnSequence;
+    const sequence = returns.next();
     readingId = null;
     // 返回目标按收起前的顺序找（当前篇可能刚被踩掉）；本次踩掉的行与入口无关（含搜索打开），随后一并收起。
     const before = state.page?.articles.filter(row => row.row_kind === 0) ?? [];
@@ -529,9 +526,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       ?? (hadMore ? state.page?.articles.find(row => row.row_kind === 0 && !known.has(row.id))?.id : undefined);
     // 阅读期间为当前篇保留过的行不再属于宿主范围，关闭时一并重读。
     const pending = unread || keptReading ? reload(false) : Promise.resolve();
-    const gen = generation;
+    const gen = list.current();
     await pending;
-    const current = () => owns(gen) && pageGeneration === gen && sequence === returnSequence;
+    const current = () => active && list.isLoaded(gen) && returns.isCurrent(sequence);
     if (!current() || at < 0) return;
     // 返回远处的未读行时，重读可能只给第一页。沿原分页接口找目标，失败不循环重试。
     while (nextTarget() === undefined && state.page?.has_more) {
@@ -553,17 +550,11 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       active = true;
       detachArticles?.();
       detachArticles = articleStore.subscribe(articlesChanged);
-      publish({ refreshing: false }); void reload(); if (isTauri() && !options?.scope) void refreshCurrent(true);
+      publish({ refreshing: false }); void firstRead.track(reload()); if (isTauri() && !options?.scope) void refreshCurrent(true);
     },
-    stop() { dislikes.commitAll(); active = false; pendingSync = null; refreshController?.abort(); ++generation; moreRequest = null; detachArticles?.(); detachArticles = undefined; },
-    setVisible(on: boolean) {
-      visible = on;
-      if (!on || !active || !pendingSync) return;
-      const mode = pendingSync;
-      pendingSync = null;
-      if (mode === "restore-adopt") void adoptLatest();
-      else void backgroundChanged({ autoAdopt: mode === "background" });
-    },
+    stop() { dislikes.commitAll(); active = false; hiddenSync.clear(); refreshController?.abort(); list.next(); moreRequest = null; detachArticles?.(); detachArticles = undefined; },
+    /** 保活隐藏时后台更新与唤回只记脏；切回可见后等首次读取结束再按记下的最高一档补一次。 */
+    setVisible: hiddenSync.setVisible,
     /** 卡片上的点踩操作：原地虚化、可撤销，到时换成下一条候选。 */
     dislike(row: ArticleView, write: RatingWrite) {
       if (!active) return Promise.resolve(false);
@@ -583,8 +574,8 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     setListScope: (scope: string) => { resetNavigation(); return changeSetting(() => api.setSetting("list_scope", scope)); },
     setExpanded(id: number | null) {
       if (!active || (id !== null && id === state.expandedCluster)) return Promise.resolve();
-      const ticket = ++expandTicket;
-      const gen = generation;
+      const ticket = expansions.next();
+      const gen = list.current();
       if (id == null) {
         const current = state.expandedCluster;
         requestedCluster = null;
@@ -605,7 +596,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
         try {
           const members = (await articleStore.sync(() => feedScope ? api.focusClusterMembers(clusterId, feedScope) : api.focusClusterMembers(clusterId),
             (rows) => rows, ROW_FIELDS)).filter((row) => row.row_kind === 0);
-          if (!owns(gen) || ticket !== expandTicket || !state.page || members.length === 0) return;
+          if (!owns(gen) || !expansions.isCurrent(ticket) || !state.page || members.length === 0) return;
           let base = state.page.articles;
           const previous = state.expandedCluster;
           if (previous != null && previous !== clusterId) {
@@ -620,7 +611,7 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
           pendingPage = null;
           publish({ page: visiblePage({ ...state.page, articles }), expandedCluster: clusterId });
         } catch (err) {
-          if (!owns(gen) || ticket !== expandTicket) return;
+          if (!owns(gen) || !expansions.isCurrent(ticket)) return;
           notify({ message: formatNotice(i18n.t("session.loadFailed", { ns: "focus" }), err) });
         }
       })();
@@ -658,9 +649,9 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       if (!active) return Promise.resolve();
       return reload();
     },
-    getNavigation: () => ({ expandedCluster: state.expandedCluster, articles: state.page?.articles ?? [], hasMore: !state.loading && pageGeneration === generation && !!state.page?.has_more, loadingMore: state.loadingMore, scope: state.page?.list_scope, revision: state.revision, reset: navigationReset }),
+    getNavigation: () => ({ expandedCluster: state.expandedCluster, articles: state.page?.articles ?? [], hasMore: !state.loading && list.isLoaded() && !!state.page?.has_more, loadingMore: state.loadingMore, scope: state.page?.list_scope, revision: state.revision, reset: navigationReset }),
     readerClosed,
-    readerOpened() { startBrowsing(); ++returnSequence; publish({ readerReturn: null }); },
+    readerOpened() { startBrowsing(); returns.next(); publish({ readerReturn: null }); },
     /** 阅读器显示了列表里的某篇；`null` 表示当前篇不来自列表（简报、对话）。 */
     readerAt(id: number | null) { readingId = id; if (id !== null) readerVisited.add(id); },
     clearReaderReturn() { publish({ readerReturn: null }); },

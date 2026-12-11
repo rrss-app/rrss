@@ -232,12 +232,37 @@ it("defers feedsPage during background invalidate while inactive and refreshes o
   session.setActive(false);
   const countsBefore = box.api!.callCount("feedCounts");
   await session.invalidate();
+  await session.invalidate();
   expect(feedsPage).toHaveBeenCalledTimes(1);
-  expect(box.api!.callCount("feedCounts")).toBe(countsBefore + 1);
+  // The sidebar unread counts still follow every invalidation while hidden.
+  expect(box.api!.callCount("feedCounts")).toBe(countsBefore + 2);
 
+  session.setActive(true);
   session.setActive(true);
   await flushUpdates();
   expect(feedsPage).toHaveBeenCalledTimes(2);
+});
+
+it("a hidden invalidation drops cached scopes, and entering a scope while hidden covers the catch-up", async () => {
+  const feedsPage = vi.fn((scope: string) => scope === "feed:9" ? pageOf([9], { scope }) : pageOf([1, 2]));
+  box.api!.handle("settingsSchema", () => schema());
+  box.api!.handle("feedsPage", (scope) => feedsPage(scope));
+  box.api!.handle("feedCounts", () => emptyCounts);
+  box.api!.handle("setSetting", async (id, value) => ({ id, value }));
+  session.start();
+  await flushUpdates();
+  await session.setScope("feed:9");
+  session.setActive(false);
+  await session.invalidate();
+  // Entering from a card source while hidden: no stale cached rows, and this read replaces the catch-up.
+  const entered = session.setScope("all");
+  expect(session.getSnapshot().articles).toEqual([]);
+  await entered;
+  const reads = feedsPage.mock.calls.length;
+  session.setActive(true);
+  await flushUpdates();
+  expect(feedsPage).toHaveBeenCalledTimes(reads);
+  expect(session.getSnapshot().articles.map((row) => row.id)).toEqual([1, 2]);
 });
 
 it("waits for the saved scope before the reactivation catch-up", async () => {

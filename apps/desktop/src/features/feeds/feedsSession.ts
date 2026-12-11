@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { api, type ArticleView, type FeedCountsView, type FeedsCursor, type FeedsPage } from "../../lib/api";
 import { articleState, type ArticleChange, type ArticleState, type RowField } from "../../lib/articleState";
+import { createFirstRead, createGeneration, createHiddenSync } from "../../lib/listLifecycle";
 import { formatNotice } from "../../lib/notice";
 import { i18n } from "../../i18n";
 
@@ -41,11 +42,11 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
   const cache = new Map<string, CachedView>();
   let scrollTop = 0;
   const listeners = new Set<() => void>();
-  let generation = 0;
+  const reads = createGeneration();
   let started = false;
-  let visible = true;
-  let stale = false;
-  let initialLoad: Promise<void> = Promise.resolve();
+  // 首次读取先读出保存的范围与筛选；失效重读与隐藏补拉都排在它之后。
+  const firstRead = createFirstRead();
+  const hiddenSync = createHiddenSync<void>({ ready: firstRead.settled, run: () => void refresh() });
   let moreRequest: Promise<void> | null = null;
   let writes: Promise<void> = Promise.resolve();
 
@@ -53,7 +54,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
     state = { ...state, ...patch };
     listeners.forEach((listener) => listener());
   };
-  const current = (gen: number) => gen === generation;
+  const current = reads.isCurrent;
   const snapshot = () => {
     const rows = articleStore.mergeRows(state.articles, ROW_FIELDS);
     if (rows !== state.articles) state = { ...state, articles: rows };
@@ -63,7 +64,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
     articleStore.sync(() => api.feedsPage(scope, listScope, cursor), (page) => page.articles, ROW_FIELDS);
 
   function persist(id: "feeds_scope" | "feeds_list_scope", value: string) {
-    const gen = generation;
+    const gen = reads.current();
     writes = writes.catch(() => undefined).then(async () => {
       if (!current(gen)) return;
       try {
@@ -75,7 +76,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
   }
 
   function arm(patch: Partial<FeedsSnapshot>) {
-    const gen = ++generation;
+    const gen = reads.next();
     moreRequest = null;
     publish({ loading: true, loadingMore: false, moreError: "", revision: state.revision + 1, ...patch });
     return gen;
@@ -167,7 +168,7 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
     if (moreRequest) return moreRequest;
     const cursor = state.nextCursor;
     if (state.loading || !state.hasMore || cursor === null) return Promise.resolve();
-    const gen = generation;
+    const gen = reads.current();
     const scope = state.scope;
     const listScope = state.listScope;
     publish({ loadingMore: true, moreError: "" });
@@ -191,19 +192,18 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
   }
 
   function setScope(scope: string, listScope?: string) {
-    stale = false;
+    hiddenSync.clear();
     const gen = switchTo(scope, listScope ?? state.listScope);
     persist("feeds_scope", scope);
     if (listScope !== undefined) persist("feeds_list_scope", listScope);
     if (started) return loadPage(gen);
     // 还没进过订阅模式：直接以这个范围启动，免得随后的 start 读回旧设置把它盖掉。
     started = true;
-    initialLoad = boot(gen, scope, listScope);
-    return initialLoad;
+    return firstRead.track(boot(gen, scope, listScope));
   }
 
   function setListScope(listScope: string) {
-    stale = false;
+    hiddenSync.clear();
     const gen = switchTo(state.scope, listScope);
     persist("feeds_list_scope", listScope);
     return loadPage(gen);
@@ -211,14 +211,14 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
 
   /** 抓取或改动隐藏后重读：其他范围的缓存都可能过期，只留当前视图等首页核对。 */
   function refresh() {
-    stale = false;
+    hiddenSync.clear();
     cache.clear();
     const gen = arm({ restoreTop: scrollTop });
     return Promise.all([loadPage(gen), loadCounts(gen)]).then(() => undefined);
   }
 
   async function markScopeRead() {
-    const gen = generation;
+    const gen = reads.current();
     const scope = state.scope;
     try {
       articleStore.setMany(await api.markScopeRead(scope), { read: true });
@@ -238,13 +238,13 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
   function articlesChanged(changes: readonly ArticleChange[]) {
     const before = state;
     if (snapshot() !== before) listeners.forEach((listener) => listener());
-    if (changes.some((change) => change.kind === "write" && change.patch.read !== undefined)) void loadCounts(generation);
+    if (changes.some((change) => change.kind === "write" && change.patch.read !== undefined)) void loadCounts(reads.current());
   }
 
   function start() {
     if (started) return;
     started = true;
-    initialLoad = boot(arm({}));
+    void firstRead.track(boot(arm({})));
   }
 
   return {
@@ -263,25 +263,17 @@ export function createFeedsSession(notify: (notice: FeedsNotice) => void, articl
     /** 列表滚动时上报位置，换走时连同已加载的行一起缓存。 */
     noteScroll: (top: number) => { scrollTop = top; },
     /** 侧栏「订阅」项的总数在进入订阅模式前也要有，只刷新计数、不取文章。 */
-    refreshCounts: () => loadCounts(generation),
-    /** 订阅页是否处于当前前台：隐藏期间只记脏并刷新未读数，切回前台时再补一次文章页请求。 */
-    setActive(on: boolean) {
-      visible = on;
-      if (on && started && stale) {
-        stale = false;
-        // 与 invalidate 一样：补拉不能打断首次读取保存的范围与筛选。
-        void initialLoad.then(refresh);
-      }
-    },
+    refreshCounts: () => loadCounts(reads.current()),
+    /** 订阅页是否处于当前前台：隐藏期间只记脏并刷新未读数，切回前台且首次读取结束后再补一次文章页请求。 */
+    setActive: hiddenSync.setVisible,
+    /** 后台数据变了：侧栏未读数总是立即刷新；文章页隐藏时只记脏并丢掉其他范围的缓存，可见时等首次读取后重读。 */
     invalidate: async () => {
-      if (!started) return loadCounts(generation);
-      if (!visible) {
-        stale = true;
+      if (!started) return loadCounts(reads.current());
+      if (hiddenSync.defer()) {
         cache.clear();
-        return loadCounts(generation);
+        return loadCounts(reads.current());
       }
-      // A feed event must not cancel the first read of the saved scope/filter.
-      await initialLoad;
+      await firstRead.settled();
       return refresh();
     },
   };

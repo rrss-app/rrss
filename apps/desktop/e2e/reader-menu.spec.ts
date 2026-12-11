@@ -156,6 +156,8 @@ test("return to top and Home deferral", async ({ page }) => {
   const openMenu = async () => {
     await paragraph.click({ button: "right" });
     await expect(menu).toBeVisible();
+    // The menu ignores scrolls until the frame after it opens; a slow runner can scroll before then.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   const scrollFar = async () => {
     await body.evaluate(el => { el.scrollTop = el.clientHeight + 200; });

@@ -479,8 +479,95 @@ it("defers background sync while hidden without keeping a feed tree of its own",
   await flushUpdates();
   expect(focus.mock.calls.length).toBe(callsWhileHidden + 1);
   expect(session.getSnapshot().page?.articles[0].id).toBe(9);
+  // A tray restore while visible rereads the list only; source names come from the shared tree.
+  await session.adoptLatest();
+  expect(focus.mock.calls.length).toBe(callsWhileHidden + 2);
   expect(readFeeds).not.toHaveBeenCalled();
   stop();
+});
+
+it("merges hidden signals by priority in either order and catches up once on return", async () => {
+  const rows = [1, 2, 3].map(id => focusRow(id, `Row ${id}`));
+  const first = { ...TWO_ARTICLE_PAGE, articles: rows, ingested_through: 8 };
+  const arrival = { ...TWO_ARTICLE_PAGE, ingested_through: 9, articles: [focusRow(9, "Arrival"), ...rows] };
+  const focus = vi.spyOn(api, "focus");
+  const ids = () => session.getSnapshot().page?.articles.map(row => row.id);
+  const catchUp = async (signals: ({ autoAdopt: boolean } | undefined)[]) => {
+    session.stop();
+    session = createFocusSession(vi.fn(), api.feeds, async () => {}, { scope: "folder:1" });
+    focus.mockResolvedValue(first);
+    session.start(); await flushUpdates();
+    session.setVisible(false);
+    for (const signal of signals) await session.backgroundChanged(signal);
+    const reads = focus.mock.calls.length;
+    focus.mockResolvedValue(arrival);
+    session.setVisible(true);
+    session.setVisible(true);
+    await flushUpdates();
+    expect(focus.mock.calls.length).toBe(reads + 1);
+  };
+  // Background signals alone adopt the arrival before browsing starts.
+  await catchUp([undefined, undefined]);
+  expect(ids()).toEqual([9, 1, 2, 3]);
+  // A short tray restore asks for the banner; it outranks background signals in either order.
+  for (const signals of [[{ autoAdopt: false }, undefined], [undefined, { autoAdopt: false }]]) {
+    await catchUp(signals);
+    expect(ids()).toEqual([1, 2, 3]);
+    expect(session.getSnapshot().pendingNew).toBe(1);
+  }
+});
+
+it("a hidden catch-up waits for the first read, runs once after it, and a later full read covers it", async () => {
+  const firstRead = deferred<typeof TWO_ARTICLE_PAGE>();
+  const focus = vi.spyOn(api, "focus").mockImplementationOnce(() => firstRead.promise).mockResolvedValue(TWO_ARTICLE_PAGE);
+  session = createFocusSession(vi.fn(), api.feeds, async () => {}, { scope: "folder:1" });
+  session.start();
+  session.setVisible(false);
+  await session.backgroundChanged();
+  session.setVisible(true);
+  await flushUpdates();
+  expect(focus).toHaveBeenCalledTimes(1);
+  firstRead.resolve(TWO_ARTICLE_PAGE);
+  await flushUpdates();
+  expect(focus).toHaveBeenCalledTimes(2);
+  expect(session.getSnapshot().loading).toBe(false);
+
+  session.setVisible(false);
+  await session.adoptLatest();
+  await session.reload();
+  session.setVisible(true);
+  await flushUpdates();
+  expect(focus).toHaveBeenCalledTimes(3);
+});
+
+it("drops a background read that settles after a newer one or after a reload", async () => {
+  const rows = [1, 2].map(id => focusRow(id, `Row ${id}`));
+  const base = { ...TWO_ARTICLE_PAGE, articles: rows, ingested_through: 8 };
+  const older = deferred<typeof base>();
+  const newer = deferred<typeof base>();
+  const focus = vi.spyOn(api, "focus").mockResolvedValueOnce(base)
+    .mockImplementationOnce(() => older.promise).mockImplementationOnce(() => newer.promise);
+  session.start(); await flushUpdates();
+  session.startBrowsing();
+  session.setVisibleEnd(1);
+  const first = session.backgroundChanged();
+  const second = session.backgroundChanged();
+  newer.resolve({ ...base, ingested_through: 10, articles: [focusRow(10, "Second"), focusRow(9, "First"), ...rows] });
+  await second;
+  expect(session.getSnapshot().pendingNew).toBe(2);
+  older.resolve({ ...base, ingested_through: 9, articles: [focusRow(9, "First"), ...rows] });
+  await first;
+  expect(session.getSnapshot().pendingNew).toBe(2);
+
+  // A reload that lands first owns the list; the background read issued before it is dropped.
+  const late = deferred<typeof base>();
+  focus.mockImplementationOnce(() => late.promise).mockResolvedValueOnce({ ...base, articles: [focusRow(3, "Reloaded")] });
+  const background = session.backgroundChanged();
+  await session.reload();
+  late.resolve({ ...base, ingested_through: 11, articles: [focusRow(11, "Late"), ...rows] });
+  await background;
+  expect(session.getSnapshot().page?.articles.map(row => row.id)).toEqual([3]);
+  expect(session.getSnapshot().pendingNew).toBe(0);
 });
 
 it("names failed sources of a manual refresh from the shared feed tree", async () => {
