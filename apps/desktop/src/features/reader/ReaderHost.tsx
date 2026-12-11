@@ -19,7 +19,7 @@ import { readerHasSelection, useReaderTranslation } from "./useReaderTranslation
 import { TranslationStatus, translationAction } from "./TranslationStatus";
 import { translationNotes, unitFailed } from "./translationState";
 import { ReaderOverlay, readerDrawerKey, scrollReaderToTop } from "../../components/ReaderOverlay";
-import { api, onEmbedCover, onMediaReady, type ArticleView, type CitationView, type MediaRef, type ReaderView, type RelatedArticleView, type SearchHitBlocksView, type SearchHitView } from "../../lib/api";
+import { api, onEmbedCover, onMediaReady, type ArticleView, type CitationView, type MediaRef, type ReaderView, type RelatedArticleView, type SearchHitBlocksView } from "../../lib/api";
 import { classifyEmbed } from "../../components/embedUrl";
 import { parseDocument } from "../../lib/blockIr";
 import { formatNotice } from "../../lib/notice";
@@ -49,52 +49,17 @@ import { markSourceRead, sourceArticles, useSourceTimeline } from "./sourceTimel
 import { AutoTranslateStrip } from "./AutoTranslateStrip";
 import { useReadingPosition } from "./readingPosition";
 import { feedKeys } from "../../lib/feedQuery";
+import {
+  captureReturn, createReaderNavigation, isDetour, readerEntry, returnsToList, searchOf, searchSession, webOf,
+  type ReaderEntry, type ReaderExit, type ReaderOpenOptions, type ReaderReturnEntry, type ReaderStep, type SearchSession,
+} from "./readerNavigation";
+
+export type { ReaderOpenOptions, ReaderSearchOpen } from "./readerNavigation";
 
 function mergeReaderMedia(view: ReaderView, incoming: MediaRef): ReaderView {
   const exists = view.media.some((item) => item.src === incoming.src);
   const media = exists ? view.media.map((item) => (item.src === incoming.src ? incoming : item)) : [...view.media, incoming];
   return { ...view, media };
-}
-
-export type ReaderOpenOptions = {
-  /** 阅读器篇目抽屉切换，保留返回列表语义但单独记录入口。 */
-  /** related：从文末「相关阅读」打开，作为岔路记入返回栈，顶栏显示「回到上一篇」。 */
-  via?: "drawer" | "related" | "source";
-  /** 引用发送的来源；普通打开默认同时以该会话为返回目标。 */
-  citationSource?: ReaderCitationSource;
-  /** 恢复阅读入口时独立指定返回会话；null 表示返回原来的主视图。 */
-  returnThread?: Extract<ReaderCitationSource, { kind: "thread" }> | null;
-  /** 消息摘录的原文块；失效时沿用按篇阅读位置。 */
-  anchor?: { blockId: number };
-  /** 从简报 / 对话等非列表入口打开：不提供上下篇。 */
-  skipNav?: boolean;
-  /** 焦点列表入口：关闭时把当前篇交还列表定位。 */
-  returnToList?: boolean;
-  /** 从搜索打开：定位到命中段、N / Shift+N 跳命中，上下篇按搜索结果顺序，返回回到搜索。 */
-  search?: ReaderSearchOpen;
-};
-
-export type ReaderSearchOpen = {
-  query: string;
-  /** 本次搜索结果的文章顺序，作上下篇。 */
-  results: number[];
-  resultRows?: Array<Pick<SearchHitView, "id" | "title" | "feed_title">>;
-  /** 正文有没有命中；只标题命中时从头打开，不取命中段。 */
-  bodyMatch: boolean;
-  /** 搜索浮层已取到的命中段；没有时阅读器自己取。 */
-  blocks?: SearchHitBlocksView;
-  /** 打开到这一段（预览里点了某处命中）；默认第一处。 */
-  blockId?: number;
-};
-
-/** 阅读会话里的搜索上下文。命中段只在正文版本与取命中段时一致时生效，否则按阅读位置规则打开。 */
-type SearchSession = { query: string; results: number[]; resultRows: Array<Pick<SearchHitView, "id" | "title" | "feed_title">>; hits?: { sourceHash: string; blockIds: number[] }; index: number };
-
-function searchSession(search: ReaderSearchOpen): SearchSession {
-  const blocks = search.blocks;
-  const blockIds = blocks?.hits.map((hit) => hit.block_id) ?? [];
-  const at = search.blockId === undefined ? 0 : blockIds.indexOf(search.blockId);
-  return { query: search.query, results: search.results, resultRows: search.resultRows ?? [], hits: blocks ? { sourceHash: blocks.source_hash, blockIds } : undefined, index: Math.max(0, at) };
 }
 
 export type ReaderHostHandle = {
@@ -105,12 +70,12 @@ export type ReaderHostHandle = {
   markCollected: (id: number) => void;
   close: () => void;
   getSourceArticle: () => Readonly<{ id: number; title: string }> | null;
-  captureReturn: (ancestor?: ReaderReturnPoint["entry"]) => ReaderReturnPoint | null;
+  captureReturn: (ancestor?: ReaderReturnEntry<ReturnFrame>) => ReaderReturnPoint | null;
   getReturnArticleId: () => number | null;
   getDismissedArticleIds: () => number[];
 };
 
-export type ReaderReturnPoint = Readonly<{ id: number; title: string; entry: Readonly<ReturnEntry>; resume: (source?: ReaderCitationSource) => Promise<void> }>;
+export type ReaderReturnPoint = Readonly<{ id: number; title: string; entry: Readonly<ReaderReturnEntry<ReturnFrame>>; resume: (source?: ReaderCitationSource) => Promise<void> }>;
 
 export type ReaderNotice = { message: string; actionLabel?: string; onAction?: () => void };
 
@@ -146,9 +111,8 @@ export type ReaderHostProps = {
   citationTray?: ReactNode;
   onTrayEscape?: () => boolean;
   onContinueAsking?: () => void;
-  onReturnToThread?: (id: number) => void;
-  /** 从搜索打开的文章关闭时回到搜索浮层；参数是关闭时正在读的那篇。 */
-  onReturnToSearch?: (id: number) => void;
+  /** 阅读器自己关闭时告诉根壳回哪里：主视图、来源会话，或搜索浮层（带上关闭时正在读的那篇）。 */
+  onExit?: (exit: ReaderExit) => void;
   onShowFeed?: (feedId: number) => void;
   onTranslateSettings?: () => void;
   notify: (notice: ReaderNotice) => void;
@@ -168,13 +132,15 @@ function needsEmbedCovers(view: ReaderView): boolean {
 /** 阅读区宽度达到该值才真正钉住篇目抽屉；窄于此时钉住偏好仍保留，但按浮层显示。 */
 export const READER_DRAWER_PIN_MIN_WIDTH = 1100;
 
-type Session = { web?: WebPage; ticket: ReaderTicket; view: ReaderView; skipNav: boolean; returnToList: boolean; readingVia: ReadSessionVia; openedAt: number | null; fromThread?: Extract<ReaderCitationSource, { kind: "thread" }>; returnThread?: ReaderOpenOptions["returnThread"]; anchor?: ReaderOpenOptions["anchor"]; search?: SearchSession; detour?: "related" | "source"; sourceReturn?: boolean };
+/** 一次打开：正文、票据与阅读统计之外，导航状态都在 `entry`（从哪里进来、引用会话、是否从来源岔路回来）。 */
+type Session = { ticket: ReaderTicket; view: ReaderView; readingVia: ReadSessionVia; openedAt: number | null; anchor?: ReaderOpenOptions["anchor"]; entry: ReaderEntry };
 /** 抽屉显示进入阅读器的列表，还是当前这篇所属订阅源的时间线。 */
 type DrawerView = "list" | "source";
-type ReturnFrame = Omit<Session, "ticket" | "view" | "openedAt" | "anchor"> & { id: number };
-type ReturnEntry = Pick<ReturnFrame, "skipNav" | "returnToList" | "returnThread" | "search" | "detour"> & { parents: ReturnFrame[] };
+type ReturnFrame = { id: number; readingVia: ReadSessionVia; entry: ReaderEntry };
 type RestoredEntry = { frame: ReturnFrame; parents: Session[] };
-const returnFrame = ({ ticket: _ticket, view, openedAt: _openedAt, anchor: _anchor, ...navigation }: Session): ReturnFrame => ({ ...navigation, id: view.id });
+const returnFrame = ({ view, readingVia, entry }: Session): ReturnFrame => ({ id: view.id, readingVia, entry });
+/** 岔开打开：这次打开压过的返回栈，打不开时据此收场。 */
+type BranchOpen = Extract<ReaderStep<Session>, { kind: "open" }>;
 
 /** 文末「相关阅读」最多几条（样板 A）。 */
 const RELATED_LIMIT = 3;
@@ -210,7 +176,7 @@ function ReaderOpening({ onClose }: { onClose: () => void }) {
  * 根壳只负责把它挂进叠层栈并提供导航上下文；打开文章通过 ref 句柄表达意图。
  */
 export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function ReaderHost(props, ref) {
-  const { open, dismissible, shortcuts, inert, style, nav, onClose, onRate } = props;
+  const { open, dismissible, shortcuts, inert, style, nav, onRate } = props;
   const { t } = useTranslation("reader");
   const webActions = useContext(WebLinksContext);
   const [extractingSession, setExtractingSession] = useState<number | null>(null);
@@ -218,7 +184,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const [cache] = useState(createReaderCache);
   const [readOrder] = useState(createArticleWriteOrder);
   const [session, setSession] = useState<Session | null>(null);
-  const returns = useRef<Session[]>([]);
+  const [returns] = useState(createReaderNavigation<Session>);
   const [failure, setFailure] = useState<(WebPage & { error: Pick<FulltextError, "kind"> }) | null>(null);
   const [opening, setOpening] = useState<{ ticket: ReaderTicket; id: number; late: boolean } | null>(null);
   /** 已为哪次打开推入叠层显示骨架；这次打开失败时要把空壳关掉。 */
@@ -279,7 +245,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const settings = useQuery({ ...settingsSchemaOptions(), enabled: open });
   const queryClient = useQueryClient();
   // 相关阅读：岔路里的文章与网页不再列，免得越走越远；没有向量或找不到够近的时返回空，整块不出现。
-  const relatedId = session && !session.detour && !session.web ? session.view.id : null;
+  const relatedId = session && !isDetour(session.entry) && session.entry.kind !== "web" ? session.view.id : null;
   const related = useQuery({
     queryKey: relatedKey(relatedId ?? 0),
     queryFn: () => api.relatedArticles(relatedId!, RELATED_LIMIT),
@@ -288,8 +254,8 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     retry: false,
   });
   // 来源视图与来源岔路的数据：当前这篇所属订阅源的时间线。
-  const sourceFeedId = session && !session.web && props.onShowFeed ? session.view.feed_id : 0;
-  const sourceDetour = session?.detour === "source";
+  const sourceFeedId = session && session.entry.kind !== "web" && props.onShowFeed ? session.view.feed_id : 0;
+  const sourceDetour = session?.entry.kind === "source";
   const sourceScope = sourceFilter.feedId === sourceFeedId ? sourceFilter.scope : "all";
   const source = useSourceTimeline(sourceFeedId, sourceScope, open && ((drawerOpen && drawerView === "source") || sourceDetour));
   const sourceRef = useRef(source);
@@ -315,10 +281,8 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     void dismissedRevision;
     return currentNav().articles.filter((article) => article.row_kind === 1 || (article.row_kind === 0 && !dismissedIds.current.has(article.id)));
   };
-  /** 进入阅读器的那篇：岔路（相关阅读、来源）里是岔开之前的那篇。 */
-  const originOf = (cur: Session) => cur.detour ? returns.current.find(item => !item.detour) ?? cur : cur;
-  /** 有可导航列表时才有列表视图；从搜索、对话引用等打开时只有来源视图。 */
-  const hasList = (cur: Session | null) => !!cur && !originOf(cur).skipNav;
+  /** 有可导航列表时才有列表视图；从搜索、对话引用等打开时只有来源视图。岔路里看进入阅读器的那篇。 */
+  const hasList = (cur: Session | null) => !!cur && returns.origin(cur).entry.kind === "list";
   const visibleSourceRows = (data = sourceRef.current.data) => {
     void dismissedRevision;
     return sourceArticles(data).filter((article) => !dismissedIds.current.has(article.id));
@@ -369,7 +333,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const tr = translation.state;
   // 自动翻译：打开没有译文的外文文章时按「点翻译」同样启动；已有译文的直接进入默认视图。每次打开只做一次。
   const autoKey = readerKey(baseReader);
-  const autoAllowed = !preview && !session?.web;
+  const autoAllowed = !preview && session?.entry.kind !== "web";
   useEffect(() => {
     const auto = baseReader?.auto_translate;
     if (!auto || !autoAllowed || !autoKey || autoOpened.current?.key === autoKey) return;
@@ -394,9 +358,10 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     translation_note: "",
   } : baseReader), [baseReader, tr.data, invalidated]);
   // 命中段只在正文版本未变时生效；版本变了按阅读位置规则打开，不跳。
-  const searchHits = session?.search?.hits && reader && session.search.hits.sourceHash === reader.source_hash && session.search.hits.blockIds.length > 0
-    ? session.search.hits.blockIds : null;
-  const searchIndex = session?.search?.index ?? 0;
+  const search = session ? searchOf(session.entry) : undefined;
+  const searchHits = search?.hits && reader && search.hits.sourceHash === reader.source_hash && search.hits.blockIds.length > 0
+    ? search.hits.blockIds : null;
+  const searchIndex = search?.index ?? 0;
   const searchBlockId = searchHits ? searchHits[Math.min(searchIndex, searchHits.length - 1)] : undefined;
   // 同一块换了会话（重新打开）也要重新定位，所以带上票据。
   const searchTicket = session?.ticket;
@@ -404,7 +369,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     [searchBlockId, searchTicket]);
 
   // 阅读位置：正文挂上时按保存的位置、命中或引用锚点恢复；`Home` / `Space` / 定位未译处滚动后放开守位。
-  const position = useReadingPosition(reader ? `${reader.id}/${reader.source_hash}` : null, searchAnchor ?? session?.anchor, !!session?.sourceReturn);
+  const position = useReadingPosition(reader ? `${reader.id}/${reader.source_hash}` : null, searchAnchor ?? session?.anchor, !!session?.entry.sourceReturn);
   const positionOnBody = position.onBody;
   const releasePosition = position.release;
   const readingOnBody = readingSession.onBody;
@@ -455,24 +420,19 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   }, [drawerOpen, drawerView, source.data, nav.articles, nav.scope, nav.reset, session?.view.id, selectDrawerRow]);
 
   /** 显示一份阅读视图并把它记为当前会话；之前会话的工具 busy 状态随之作废。 */
-  const showReader = (ticket: ReaderTicket, view: ReaderView, skipNav: boolean, returnToList: boolean, options?: ReaderOpenOptions, openedAt: number | null = null, web?: WebPage, restored?: ReturnFrame) => {
+  const showReader = (ticket: ReaderTicket, view: ReaderView, options?: ReaderOpenOptions, openedAt: number | null = null, web?: WebPage, restored?: ReturnFrame) => {
     setOpening(null);
     setTranslateMode("original");
     userMode.current = false; pendingMode.current = null; autoOpened.current = null;
     setOps({});
-    const sameArticle = sessionRef.current?.view.id === view.id ? sessionRef.current : null;
-    const fromThread = options?.citationSource?.kind === "thread" ? options.citationSource
-      : options?.citationSource ? undefined : sameArticle?.fromThread;
-    const returnThread = options?.returnThread !== undefined ? options.returnThread
-      : options?.citationSource ? fromThread : sameArticle?.returnThread;
-    const next = { web, ticket, view, skipNav, returnToList, openedAt, readingVia: inferReadingVia(options, propsRef.current.listVia), anchor: options?.anchor,
-      detour: options?.via === "related" ? "related" as const : options?.via === "source" ? "source" as const : undefined,
-      search: options?.search ? searchSession(earlyHitBlocks.current?.ticket === ticket && !options.search.blocks
-        ? { ...options.search, blocks: earlyHitBlocks.current.blocks } : options.search) : undefined,
-      ...restored, fromThread, returnThread };
+    const same = sessionRef.current?.view.id === view.id ? sessionRef.current.entry : undefined;
+    const search = options?.search ? searchSession(earlyHitBlocks.current?.ticket === ticket && !options.search.blocks
+      ? { ...options.search, blocks: earlyHitBlocks.current.blocks } : options.search) : undefined;
+    const entry = readerEntry(options, { web, search, same, restored: restored?.entry });
+    const next: Session = { ticket, view, openedAt, readingVia: restored?.readingVia ?? inferReadingVia(options, propsRef.current.listVia), anchor: options?.anchor, entry };
     sessionRef.current = next;
     setSession(next);
-    navRef.current.setCurrent?.(skipNav ? null : view.id);
+    navRef.current.setCurrent?.(entry.kind === "list" ? view.id : null);
     propsRef.current.onRequestOpen();
   };
 
@@ -505,19 +465,18 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     }
   };
 
-  const openArticle = async (id: number, opts?: ReaderOpenOptions, web?: WebPage, restored?: RestoredEntry) => {
-    if (restored) returns.current = restored.parents;
-    else if (!web && opts?.via !== "related" && opts?.via !== "source") returns.current = [];
+  /** `branch`：岔开的打开已按入口表压过返回栈；其余打开（列表、抽屉、上下篇、搜索、消息、引用恢复）开始新的返回路径。 */
+  const openArticle = async (id: number, opts?: ReaderOpenOptions, web?: WebPage, restored?: RestoredEntry, branch?: BranchOpen) => {
+    if (restored) returns.reset(restored.parents);
+    else if (!branch) returns.reset();
     setFailure(null);
-    const skipNav = opts?.skipNav ?? false;
-    const returnToList = !skipNav && (opts?.returnToList ?? false);
     if (drawerOpen && effectiveDrawerPinned) selectDrawerRow(id);
     translation.detach();
     const ticket = requests.open(id);
     const early = prefetched.current.get(id);
     prefetched.current.delete(id);
     const cached = cache.read(ticket) ?? early;
-    if (cached) showReader(ticket, cached, skipNav, returnToList, opts, null, web, restored?.frame);
+    if (cached) showReader(ticket, cached, opts, null, web, restored?.frame);
     else setOpening({ ticket, id, late: false });
     const search = opts?.search;
     if (search && search.bodyMatch && !search.blocks) {
@@ -527,8 +486,8 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
         if (!requests.owns(ticket)) return;
         const cur = sessionRef.current;
         if (cur?.ticket !== ticket) { earlyHitBlocks.current = { ticket, blocks }; return; }
-        if (!cur.search) return;
-        const next = { ...cur, search: searchSession({ ...search, blocks }) };
+        if (cur.entry.kind !== "search") return;
+        const next = { ...cur, entry: { ...cur.entry, search: searchSession({ ...search, blocks }) } };
         sessionRef.current = next;
         setSession(next);
       }, () => {});
@@ -546,7 +505,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
         const confirmed = { ...sessionRef.current!, openedAt };
         sessionRef.current = confirmed;
         setSession(confirmed);
-      } else showReader(ticket, r, skipNav, returnToList, opts, openedAt, web, restored?.frame);
+      } else showReader(ticket, r, opts, openedAt, web, restored?.frame);
       if (needsEmbedCovers(r)) {
         void api.prefetchEmbeds(id).catch(() => {});
       }
@@ -588,13 +547,14 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
           truncated: false, pruned: false, summary_stale: false,
           starred: row?.starred ?? false,
           embed_covers: [],
-        }, skipNav, returnToList, opts, null, web, restored?.frame);
+        }, opts, null, web, restored?.frame);
         return;
       }
       setOpening(null);
-      // 来源侧栏换篇失败：原文仍在显示，撤回刚压进返回栈的那一层。
-      if (opts?.via === "source" && sessionRef.current?.ticket !== ticket && returns.current.length > 0) restoreArticleAt(returns.current.length - 1);
-      if (!sessionRef.current && lateTicket.current === ticket) propsRef.current.onClose();
+      // 岔开换篇失败：原页仍在显示。撤回这次压进返回栈的那一层（没压就原地接管原页），不污染返回路径。
+      const shown = sessionRef.current;
+      if (branch?.failure === "withdraw" && shown && shown.ticket !== ticket) resumeSession(branch.withdraw() ?? shown);
+      if (!sessionRef.current && lateTicket.current === ticket) leave();
       propsRef.current.notify({ message: formatNotice(i18n.t("host.openFailedPrefix", { ns: "reader" }), err) });
     }
   };
@@ -609,12 +569,14 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     propsRef.current.onRequestOpen();
   };
 
-  const openWebLink = async (url: string, retry = false) => {
+  /** 阅读器仍持有的当前页；正在换篇或已关闭时没有。 */
+  const ownedSession = () => {
     const current = sessionRef.current;
-    if (!retry && current && requests.owns(current.ticket)) {
-      if (current.web?.url === url) return;
-      returns.current.push(current);
-    }
+    return current && requests.owns(current.ticket) ? current : null;
+  };
+  const openWebLink = async (url: string, retry = false) => {
+    const step = returns.branch({ via: "link", url, retry }, ownedSession());
+    if (step.kind !== "open") return;
     readingSession.finish("back");
     translation.detach();
     const ticket = requests.open(0);
@@ -625,12 +587,12 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     try {
       const info = await api.openWebLink(url);
       if (!requests.owns(ticket)) return;
-      const existing = returns.current.findIndex(session => session.view.id === info.article_id);
-      if (existing < 0) {
-        await openArticle(info.article_id, { skipNav: true }, { url, info });
+      const found = returns.toward(info.article_id);
+      if (!found) {
+        await openArticle(info.article_id, { skipNav: true }, { url, info }, undefined, step);
         return;
       }
-      restoreArticleAt(existing);
+      resumeSession(found.page);
       // 重新打开会再抓一次网页；已在返回路径上的这篇换上宿主刚存好的正文。
       await refreshRestored(info.article_id, () => {});
     } catch (err) {
@@ -641,12 +603,13 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const openExtracted = async (event: WebVerifyStateEvent) => {
     if (event.article_id == null) return;
     const id = event.article_id;
-    const previous = sessionRef.current;
-    const existing = returns.current.findIndex(session => session.view.id === id);
-    if (existing >= 0) restoreArticleAt(existing);
-    if (await refreshRestored(id, error => propsRef.current.notify({ message: formatNotice(i18n.t("host.extractFailedPrefix", { ns: "reader" }), error) }))) return;
-    if (previous && requests.owns(previous.ticket)) returns.current.push(previous);
-    await openArticle(id, { skipNav: true }, { url: event.url });
+    const step = returns.branch({ via: "extracted", id }, ownedSession());
+    if (step.kind === "unwind") resumeSession(step.page);
+    if (step.kind !== "open") {
+      await refreshRestored(id, error => propsRef.current.notify({ message: formatNotice(i18n.t("host.extractFailedPrefix", { ns: "reader" }), error) }));
+      return;
+    }
+    await openArticle(id, { skipNav: true }, { url: event.url }, undefined, step);
   };
   /** 当前会话正是这篇时就地换上宿主的最新正文；不是这篇时返回 false，交给调用方打开。 */
   const refreshRestored = async (id: number, onError: (error: unknown) => void) => {
@@ -663,7 +626,8 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const reextract = async () => {
     const cur = sessionRef.current;
     if (!cur || !requests.owns(cur.ticket) || extractingSession === cur.ticket.session) return;
-    const url = cur.web?.info?.actual_url ?? cur.web?.url ?? cur.view.url;
+    const web = webOf(cur.entry);
+    const url = web?.info?.actual_url ?? web?.url ?? cur.view.url;
     setExtractingSession(cur.ticket.session);
     try {
       const result = await webActions?.extract?.(url);
@@ -682,18 +646,14 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
    * 从原文进来时原文入栈，岔路里换篇不再压栈，返回一步回到原文；目标已在返回路径上时回到那一层。
    */
   const openInSource = (id: number) => {
-    const cur = sessionRef.current;
-    if (!cur || !requests.owns(cur.ticket) || cur.view.id === id) return;
-    const existing = returns.current.findIndex(session => session.view.id === id);
-    if (existing >= 0) {
-      restoreArticleAt(existing, id);
-      return;
-    }
+    const cur = ownedSession();
+    const step = returns.branch({ via: "source", id, sourceView: drawerOpenRef.current && drawerViewRef.current === "source" }, cur);
+    if (step.kind === "unwind") resumeSession(step.page, id);
+    if (step.kind !== "open" || !cur) return;
     selectDrawerRow(id);
     markSourceRead(queryClient, cur.view.feed_id, id);
-    if (cur.detour !== "source") returns.current.push({ ...cur, sourceReturn: drawerOpenRef.current && drawerViewRef.current === "source" });
     readingSession.finish("next");
-    void openArticle(id, { skipNav: true, via: "source" });
+    void openArticle(id, { skipNav: true, via: "source" }, undefined, undefined, step);
   };
   /** 来源视图点行：与篇目一样，未钉住时收起抽屉。 */
   const openFromSource = (id: number) => {
@@ -707,23 +667,21 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
 
   /** 打开文末的相关阅读：当前这篇进返回栈，Esc / 「回到上一篇」回到它的文末；上下篇仍按原来的列表走。 */
   const openRelated = (item: RelatedArticleView) => {
-    const cur = sessionRef.current;
-    if (!cur || !requests.owns(cur.ticket) || cur.detour || cur.view.id === item.article_id) return;
-    const existing = returns.current.findIndex(session => session.view.id === item.article_id);
-    if (existing >= 0) {
-      restoreArticleAt(existing);
-      return;
-    }
-    returns.current.push({ ...cur, sourceReturn: undefined });
+    const cur = ownedSession();
+    const step = returns.branch({ via: "related", id: item.article_id }, cur);
+    if (step.kind === "unwind") resumeSession(step.page);
+    if (step.kind !== "open" || !cur) return;
     readingSession.finish("next");
     queryClient.setQueryData<RelatedArticleView[]>(relatedKey(cur.view.id), rows => rows?.map(row => row.article_id === item.article_id ? { ...row, read: true } : row));
-    void openArticle(item.article_id, { skipNav: true, via: "related" });
+    void openArticle(item.article_id, { skipNav: true, via: "related" }, undefined, undefined, step);
   };
 
-  /** 回到返回路径上的一篇。离开它时抽屉开在来源视图，就重新打开来源视图并选中刚离开（或刚点）的那篇。 */
-  function restoreArticleAt(index: number, select = sessionRef.current?.view.id) {
-    const [previous] = returns.current.splice(index);
-    if (previous.sourceReturn) {
+  /**
+   * 让阅读器重新持有一页：返回路径上的一层，或换篇失败后仍在显示的原页。
+   * 离开它时抽屉开在来源视图，就重新打开来源视图并选中刚离开（或刚点）的那篇。
+   */
+  function resumeSession(previous: Session, select = sessionRef.current?.view.id) {
+    if (previous.entry.sourceReturn) {
       setDrawerView("source");
       selectDrawerRow(select);
       setDrawerOpen(true);
@@ -736,15 +694,15 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     setFailure(null);
     setOpening(null);
     setOps({});
-    navRef.current.setCurrent?.(next.skipNav ? null : next.view.id);
+    navRef.current.setCurrent?.(next.entry.kind === "list" ? next.view.id : null);
   }
 
   const markCollected = useCallback((id: number) => {
-    const update = (cur: Session): Session => cur.view.id === id && cur.web?.info
-      ? { ...cur, web: { ...cur.web, info: { ...cur.web.info, temporary: false } } } : cur;
-    returns.current = returns.current.map(update);
+    const update = (cur: Session): Session => cur.view.id === id && cur.entry.kind === "web" && cur.entry.web.info
+      ? { ...cur, entry: { ...cur.entry, web: { ...cur.entry.web, info: { ...cur.entry.web.info, temporary: false } } } } : cur;
+    returns.map(update);
     if (sessionRef.current) { sessionRef.current = update(sessionRef.current); setSession(sessionRef.current); }
-  }, []);
+  }, [returns]);
   const collect = () => runOp("collect", async id => {
     await api.collectArticle(id);
     // 收录已提交，即使用户打开了下一张网页，返回记录也必须反映它。
@@ -769,8 +727,8 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
 
   // 正文显示后再备下一篇：取只读快照并预热两篇的前几张本地图片，按 J / K 切换时图片直接出现。
   const shownId = open ? session?.view.id : undefined;
-  const prefetchIds = !open || !session ? [] : session.search ? session.search.results
-    : session.detour === "source" ? visibleSourceRows(source.data).map((row) => row.id) : session.skipNav ? [] : navigationIds();
+  const prefetchIds = !open || !session ? [] : search ? search.results
+    : session.entry.kind === "source" ? visibleSourceRows(source.data).map((row) => row.id) : session.entry.kind === "list" ? navigationIds() : [];
   const prefetchId = shownId === undefined ? undefined : prefetchIds[prefetchIds.indexOf(shownId) + 1];
   useEffect(() => {
     const cur = sessionRef.current;
@@ -800,23 +758,27 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     void result?.then(saved => { if (saved) show(up ? 1 : -1); });
   };
 
+  /** 返回一步：回到返回路径上的上一层；没有上一层时结束阅读，告诉根壳关闭后回哪里。 */
   const back = () => {
-    if (returns.current.length > 0) {
-      restoreArticleAt(returns.current.length - 1);
+    const step = returns.back(sessionRef.current);
+    if ("page" in step) {
+      resumeSession(step.page);
       return true;
     }
     requests.close();
     setOpening(null);
     readingSession.finish("back");
-    const cur = sessionRef.current;
-    const thread = cur?.returnThread;
-    if (thread) propsRef.current.onReturnToThread?.(thread.threadId);
-    else if (cur?.search) propsRef.current.onReturnToSearch?.(cur.view.id);
+    propsRef.current.onExit?.(step.exit);
     return false;
   };
 
   const closeReader = () => {
     if (!back()) propsRef.current.onClose();
+  };
+  /** 不经返回路径直接关闭（踩掉最后一篇、打开失败的空壳）：回到主视图。 */
+  const leave = () => {
+    propsRef.current.onExit?.({ to: "main" });
+    propsRef.current.onClose();
   };
 
   useImperativeHandle(ref, () => ({
@@ -834,38 +796,19 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       const current = sessionRef.current;
       if (!current || !requests.owns(current.ticket)) return null;
       // 只保留导航元数据；正文仍由有界阅读缓存持有，淘汰的祖先按需只读重取。
-      let frame = returnFrame(current), parents = returns.current.map(returnFrame);
-      if (ancestor) {
-        const { parents: earlier, ...navigation } = ancestor;
-        if (parents.length) parents = [...earlier, { ...parents[0], ...navigation }, ...parents.slice(1)];
-        else { frame = { ...frame, ...navigation }; parents = [...earlier]; }
-        const path: ReturnFrame[] = [];
-        for (const next of [...parents, frame]) {
-          const existing = path.findIndex(item => item.id === next.id);
-          if (existing < 0) path.push(next);
-          else path.splice(existing + 1);
-        }
-        frame = path.at(-1)!;
-        parents = path.slice(0, -1);
-      }
-      const entry = { skipNav: frame.skipNav, returnToList: frame.returnToList, returnThread: frame.returnThread ?? null,
-        search: frame.search, detour: frame.detour, parents };
+      const { frame, parents, entry } = captureReturn(returnFrame(current), returns.pages().map(returnFrame), ancestor);
       return { id: current.view.id, title: current.view.title, entry, resume: async source => {
         const ticket = requests.open(frame.id);
         let views: ReaderView[];
         try { views = await Promise.all(parents.map(parent => cache.peek(parent.id) ?? api.reader(parent.id))); }
         catch (error) { if (requests.owns(ticket)) throw error; return; }
         if (!requests.owns(ticket)) return;
-        await openArticle(frame.id, { skipNav: frame.skipNav, returnToList: frame.returnToList,
-          citationSource: source, returnThread: frame.returnThread ?? null }, frame.web,
-          { frame, parents: parents.map((parent, index) => ({ ...parent, view: views[index], ticket, openedAt: null })) });
+        await openArticle(frame.id, { citationSource: source, returnThread: frame.entry.back ?? null }, webOf(frame.entry),
+          { frame, parents: parents.map((parent, index) => ({ readingVia: parent.readingVia, entry: parent.entry, view: views[index], ticket, openedAt: null })) });
       } };
     },
-    getReturnArticleId: () => {
-      // 岔路里关掉阅读器时，列表仍定位到岔开之前的那篇。
-      const origin = sessionRef.current?.detour ? returns.current.find(item => !item.detour) : sessionRef.current;
-      return origin?.returnToList ? origin.view.id : null;
-    },
+    // 岔路里关掉阅读器时，列表仍定位到岔开之前的那篇。
+    getReturnArticleId: () => returns.listReturn(sessionRef.current),
     getDismissedArticleIds: () => [...dismissedIds.current],
   }));
 
@@ -873,7 +816,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     if (open) return;
     // 阅读器一旦关闭，在途的打开 / 工具结果都不再属于任何会话。
     requests.close();
-    returns.current = [];
+    returns.reset();
     setFailure(null);
     sessionRef.current = null;
     setSession(null);
@@ -884,7 +827,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     setDrawerViewState("list");
     selectDrawerRow(undefined);
     if (edgeTimer.current !== undefined) window.clearTimeout(edgeTimer.current);
-  }, [open, requests, selectDrawerRow]);
+  }, [open, requests, returns, selectDrawerRow]);
 
   useEffect(() => {
     let disposed = false;
@@ -925,29 +868,30 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
 
   const openNeighbor = async (dir: -1 | 1) => {
     // 来源岔路里按 J / K：在来源视图的当前筛选里走，返回仍一步回到原文。
-    if (sessionRef.current?.detour === "source") {
+    if (sessionRef.current?.entry.kind === "source") {
       const cur = sessionRef.current;
       const nextId = await sourceNeighbor(cur.view.id, dir);
       if (nextId !== undefined && sessionRef.current === cur) openInSource(nextId);
       return;
     }
     // 相关阅读的岔路里按 J / K：先回到原来那篇，再按原来的列表走。
-    if (sessionRef.current?.detour) {
-      if (returns.current.length > 0) {
-        restoreArticleAt(returns.current.length - 1);
+    if (sessionRef.current?.entry.kind === "related") {
+      if (returns.top()) {
+        back();
         await openNeighbor(dir);
       }
       return;
     }
     const cur = sessionRef.current;
-    if (cur?.search) {
+    const search = cur && searchOf(cur.entry);
+    if (cur && search) {
       // 从搜索打开：上下篇按搜索结果顺序，邻篇同样打开到它的命中段。
-      const { results, query } = cur.search;
+      const { results, query } = search;
       const nextId = results[results.indexOf(cur.view.id) + dir];
-      if (nextId !== undefined) await openArticle(nextId, { skipNav: true, search: { query, results, resultRows: cur.search.resultRows, bodyMatch: true } });
+      if (nextId !== undefined) await openArticle(nextId, { skipNav: true, search: { query, results, resultRows: search.resultRows, bodyMatch: true } });
       return;
     }
-    if (!cur || cur.skipNav) return;
+    if (!cur || cur.entry.kind !== "list") return;
     const ids = navigationIds();
     const pos = ids.indexOf(cur.view.id);
     if (pos < 0) return;
@@ -960,7 +904,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       if (nextPos < 0) return;
       nextId = nextIds[nextPos + 1];
     }
-    if (nextId) await openArticle(nextId, { returnToList: cur.returnToList });
+    if (nextId) await openArticle(nextId, { returnToList: returnsToList(cur.entry) });
   };
 
   const closeDrawer = () => setDrawerOpen(false);
@@ -976,7 +920,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     if (!cur || !hasList(cur)) return;
     cancelDrawerOpen();
     setDrawerView("list");
-    selectDrawerRow(originOf(cur).view.id);
+    selectDrawerRow(returns.origin(cur).view.id);
     setDrawerOpen(true);
   };
   const openSourceView = () => {
@@ -1014,7 +958,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     const cur = sessionRef.current;
     if (!effectiveDrawerPinned) setDrawerOpen(false);
     selectDrawerRow(id);
-    void openArticle(id, { returnToList: cur ? originOf(cur).returnToList : undefined, via: "drawer" });
+    void openArticle(id, { returnToList: cur ? returnsToList(returns.origin(cur).entry) : undefined, via: "drawer" });
   };
   const rateAndOpenNext = async (id: number) => {
     const cur = sessionRef.current;
@@ -1036,8 +980,8 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     if (nextId) selectDrawerRow(nextId);
     if (!current) return;
     if (!pinnedNow()) setDrawerOpen(false);
-    if (nextId) await openArticle(nextId, { returnToList: cur.returnToList, via: "drawer" });
-    else onClose();
+    if (nextId) await openArticle(nextId, { returnToList: returnsToList(cur.entry), via: "drawer" });
+    else leave();
   };
   const expandDrawerCluster = (id: number | null) => { void navRef.current.setExpanded?.(id); };
   const openDrawerRow = (key: number) => {
@@ -1056,7 +1000,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     const rows = visibleSourceRows();
     const row = rows.find((article) => article.id === id);
     if (!row) return;
-    const leaving = id === cur.view.id && cur.detour === "source";
+    const leaving = id === cur.view.id && cur.entry.kind === "source";
     const nextId = leaving ? await sourceNeighbor(id, 1, rows) ?? rows[rows.indexOf(row) - 1]?.id : undefined;
     if (sessionRef.current !== cur) return;
     rateArticle(row, false, true);
@@ -1070,7 +1014,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   const rateCurrent = async () => {
     const cur = sessionRef.current;
     if (!cur) return;
-    if (cur.detour === "source") await rateInSource(cur.view.id);
+    if (cur.entry.kind === "source") await rateInSource(cur.view.id);
     else await rateAndOpenNext(cur.view.id);
   };
   drawerActionsRef.current = {
@@ -1208,24 +1152,23 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
     }
   }, [markCollected]);
 
+  /** 改当前会话的搜索上下文（命中段位置、收起命中）。 */
+  const updateSearch = (update: (search: SearchSession) => SearchSession | null) => {
+    const cur = sessionRef.current;
+    const entry = cur?.entry;
+    const search = entry?.kind === "search" ? update(entry.search) : null;
+    if (!cur || entry?.kind !== "search" || !search) return;
+    sessionRef.current = { ...cur, entry: { ...entry, search } };
+    setSession(sessionRef.current);
+  };
   /** 在命中段之间循环跳转。 */
-  const stepSearchHit = (dir: -1 | 1) => {
-    const cur = sessionRef.current;
-    const hits = cur?.search?.hits;
-    if (!cur?.search || !hits || hits.sourceHash !== cur.view.source_hash || hits.blockIds.length === 0) return;
+  const stepSearchHit = (dir: -1 | 1) => updateSearch(search => {
+    const hits = search.hits;
+    if (!hits || hits.sourceHash !== sessionRef.current?.view.source_hash || hits.blockIds.length === 0) return null;
     const total = hits.blockIds.length;
-    const next = { ...cur, search: { ...cur.search, index: (cur.search.index + dir + total) % total } };
-    sessionRef.current = next;
-    setSession(next);
-  };
-
-  const dismissSearchHits = () => {
-    const cur = sessionRef.current;
-    if (!cur?.search?.hits) return;
-    const next = { ...cur, search: { ...cur.search, hits: undefined } };
-    sessionRef.current = next;
-    setSession(next);
-  };
+    return { ...search, index: (search.index + dir + total) % total };
+  });
+  const dismissSearchHits = () => updateSearch(search => search.hits ? { ...search, hits: undefined } : null);
 
   const actions = { openNeighbor, stepSearchHit, cycleTranslateMode, fetchFulltext, toggleStar, markUnread, translate };
   const actionsRef = useRef(actions);
@@ -1273,10 +1216,10 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
         if (key === "enter" && (!onReaderControl || (e.target instanceof Element && !!e.target.closest(".reader-article-drawer-main"))) && selectedId !== undefined) return run(() => drawerActionsRef.current.openArticle(selectedId));
         if (key === "x") return run(() => { if (selectedId !== undefined && selectedId > 0) void drawerActionsRef.current.rate(selectedId); });
       }
-      if (key === "q" && cur.fromThread) return run(() => propsRef.current.onContinueAsking?.());
+      if (key === "q" && cur.entry.from) return run(() => propsRef.current.onContinueAsking?.());
       if (key === "l") return run(drawerActionsRef.current.toggle);
       if (key === "x") return run(() => void drawerActionsRef.current.rateCurrent());
-      if (key === "n" && cur.search?.hits) return run(() => act.stepSearchHit(e.shiftKey ? -1 : 1));
+      if (key === "n" && searchOf(cur.entry)?.hits) return run(() => act.stepSearchHit(e.shiftKey ? -1 : 1));
       if (key === "j") return run(() => void act.openNeighbor(1));
       if (key === "k") return run(() => void act.openNeighbor(-1));
       if (key === "home") return run(() => { scrollReaderToTop(document.querySelector(".drawer.reader .drawer-body")); releasePosition(); });
@@ -1317,18 +1260,21 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
   if (opening?.late && !session) return <ReaderOpening onClose={closeReader} />;
   if (failure) return <div className="overlay reader-stage" style={style} {...(inert ? { inert: true } : {})}>
     <div className="drawer reader">
-      <WebReadingBar page={failure} returnTitle={returns.current.at(-1)?.view.title} onBack={closeReader} />
+      <WebReadingBar page={failure} returnTitle={returns.top()?.view.title} onBack={closeReader} />
       <div className="drawer-body"><div className="reader-column web-column"><WebFailure page={failure} onRetry={() => void openWebLink(failure.url, true)} /></div></div>
     </div>
   </div>;
   if (!session || !reader) return null;
 
-  const navRows = session.skipNav ? [] : navigationRows();
+  const { entry } = session;
+  const web = webOf(entry);
+  const detour = isDetour(entry);
+  const navRows = entry.kind === "list" ? navigationRows() : [];
   const listShown = hasList(session);
   const rows = listShown ? listedRows() : [];
-  const ids = session.search ? session.search.results : navRows.map((row) => row.id);
+  const ids = search ? search.results : navRows.map((row) => row.id);
   const pos = ids.indexOf(reader.id);
-  const pager = !session.skipNav || !!session.search;
+  const pager = entry.kind === "list" || !!search;
   const feedId = reader.feed_id;
   const canShowSource = sourceFeedId > 0;
   const sourceView = drawerView === "source" && canShowSource;
@@ -1355,29 +1301,29 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
         onRetry: () => void source.refetch(),
       } : undefined}
       onOpenUrl={props.onOpenUrl}
-      webNav={session.web ? <WebReadingNav page={session.web} returnTitle={returns.current.at(-1)?.view.title} onBack={closeReader} /> : undefined}
-      webActions={session.web ? <WebReadingActions page={session.web} onCollect={() => void collect()} collecting={!!ops.collect} /> : undefined}
-      webTip={session.web ? <WebFirstTip key={session.ticket.session} page={session.web} /> : undefined}
-      onCollect={session.web?.info?.temporary ? () => void collect() : undefined}
+      webNav={web ? <WebReadingNav page={web} returnTitle={returns.top()?.view.title} onBack={closeReader} /> : undefined}
+      webActions={web ? <WebReadingActions page={web} onCollect={() => void collect()} collecting={!!ops.collect} /> : undefined}
+      webTip={web ? <WebFirstTip key={session.ticket.session} page={web} /> : undefined}
+      onCollect={web?.info?.temporary ? () => void collect() : undefined}
       collecting={!!ops.collect}
-      origin={session.web?.info || reader.web_extracted_at != null ? <WebOrigin info={session.web?.info} extractedAt={reader.web_extracted_at} url={session.web?.info?.actual_url ?? session.web?.url ?? reader.url} onExtract={() => void reextract()} extracting={extractingSession === session.ticket.session} /> : undefined}
+      origin={web?.info || reader.web_extracted_at != null ? <WebOrigin info={web?.info} extractedAt={reader.web_extracted_at} url={web?.info?.actual_url ?? web?.url ?? reader.url} onExtract={() => void reextract()} extracting={extractingSession === session.ticket.session} /> : undefined}
       citationTray={props.citationTray}
       onTrayEscape={props.onTrayEscape}
-      returnThreadTitle={session.returnThread?.title}
-      returnArticleTitle={session.detour ? returns.current.at(-1)?.view.title : undefined}
-      onReturnArticle={session.detour ? closeReader : undefined}
+      returnThreadTitle={entry.back?.title}
+      returnArticleTitle={detour ? returns.top()?.view.title : undefined}
+      onReturnArticle={detour ? closeReader : undefined}
       related={related.data && related.data.length ? related.data : undefined}
       onOpenRelated={openRelated}
-      onContinueAsking={session.fromThread ? props.onContinueAsking : undefined}
-      searchTerm={session.search?.query}
+      onContinueAsking={entry.from ? props.onContinueAsking : undefined}
+      searchTerm={search?.query}
       searchHits={searchHits ? { index: Math.min(searchIndex, searchHits.length - 1), total: searchHits.length, onStep: stepSearchHit, onDismiss: dismissSearchHits } : undefined}
       article={navRows.find(row => row.id === reader.id) ?? (sourceDetour ? sourceRows[sourcePos] : undefined)}
-      showNextCard={session.returnToList || !!session.search || sourceDetour}
-      nextArticle={session.search ? session.search.resultRows.find(row => row.id === ids[pos + 1]) : sourceDetour ? sourceRows[sourcePos + 1] : pos >= 0 ? navRows[pos + 1] : undefined}
-      searchPosition={session.search ? { index: Math.max(0, pos), total: ids.length } : undefined}
-      onReturnToSearch={session.search ? closeReader : undefined}
+      showNextCard={returnsToList(entry) || !!search || sourceDetour}
+      nextArticle={search ? search.resultRows.find(row => row.id === ids[pos + 1]) : sourceDetour ? sourceRows[sourcePos + 1] : pos >= 0 ? navRows[pos + 1] : undefined}
+      searchPosition={search ? { index: Math.max(0, pos), total: ids.length } : undefined}
+      onReturnToSearch={search ? closeReader : undefined}
       positionLabel={sourceDetour ? sourcePos >= 0 ? t("head.sourcePosition", { position: `${sourcePos + 1} / ${sourceRows.length}${sourceMore ? "+" : ""}` }) : undefined
-        : session.returnToList && pos >= 0 ? `${pos + 1} / ${ids.length}${currentNav().hasMore ? "+" : ""}` : undefined}
+        : returnsToList(entry) && pos >= 0 ? `${pos + 1} / ${ids.length}${currentNav().hasMore ? "+" : ""}` : undefined}
       onBody={onReaderBody}
       style={style}
       dismissible={dismissible}
@@ -1396,9 +1342,9 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       mediaLoading={!!ops.media}
       onMediaRef={(media) => acceptMedia(reader.id, media)}
       hasPrev={sourceDetour ? sourcePos > 0 : pager && pos > 0}
-      hasNext={sourceDetour ? sourcePos >= 0 && (sourcePos < sourceRows.length - 1 || sourceMore) : pager && pos >= 0 && (pos < ids.length - 1 || (!session.search && nav.hasMore))}
-      onPrev={session.detour === "related" ? undefined : () => void openNeighbor(-1)}
-      onNext={session.detour === "related" ? undefined : () => void openNeighbor(1)}
+      hasNext={sourceDetour ? sourcePos >= 0 && (sourcePos < sourceRows.length - 1 || sourceMore) : pager && pos >= 0 && (pos < ids.length - 1 || (!search && nav.hasMore))}
+      onPrev={entry.kind === "related" ? undefined : () => void openNeighbor(-1)}
+      onNext={entry.kind === "related" ? undefined : () => void openNeighbor(1)}
       fetchingFulltext={!!ops.fulltext}
       onFetchFulltext={() => void fetchFulltext()}
       onStar={() => void toggleStar()}
@@ -1431,7 +1377,7 @@ export const ReaderHost = forwardRef<ReaderHostHandle, ReaderHostProps>(function
       onDrawerSelect={selectDrawerRow}
       onDrawerOpenArticle={sourceView ? openFromSource : openDrawerArticle}
       onDrawerRate={sourceView ? (id) => void rateInSource(id) : listShown ? (id) => void rateAndOpenNext(id) : undefined}
-      onRateNext={!session.skipNav || sourceDetour ? () => void rateCurrent() : undefined}
+      onRateNext={entry.kind === "list" || sourceDetour ? () => void rateCurrent() : undefined}
       onDrawerLoadMore={sourceView ? () => { if (!source.isFetchingNextPage) void source.fetchNextPage(); } : () => void navRef.current.loadMore()}
       onDrawerEdgeEnter={scheduleDrawerOpen}
       onDrawerEdgeLeave={cancelDrawerOpen}

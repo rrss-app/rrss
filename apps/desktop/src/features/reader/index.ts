@@ -1,5 +1,6 @@
 export { ReaderHost } from "./ReaderHost";
 export type { ReaderHostHandle, ReaderHostProps, ReaderNotice, ReaderOpenOptions, ReaderReturnPoint, ReaderSearchOpen } from "./ReaderHost";
+export { readerListOwner, returnRootThread, type ReaderExit } from "./readerNavigation";
 
 export { ReaderCitationTray, citationTargetContext, type ReaderCitationSource } from "./ReaderCitationTray";
 

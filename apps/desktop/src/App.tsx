@@ -44,7 +44,7 @@ import { retentionKeys, retentionQueryOptions } from "./settings/retentionQuery"
 import { backupKeys, backupQueryOptions } from "./settings/backupQuery";
 import { settingsChanged, type SettingsEditState } from "./settings/editState";
 import type { AskOptions, SettingsTabId } from "./settings/SettingsPanel";
-import type { ReaderCitationSource, ReaderHostHandle, ReaderOpenOptions, ReaderReturnPoint } from "./features/reader";
+import { readerListOwner, returnRootThread, type ReaderExit, type ReaderHostHandle, type ReaderOpenOptions, type ReaderReturnPoint } from "./features/reader";
 import { ChatActivity, ChatContextMeter, ChatModelChip, ChatPane, Composer, JumpToLatest, LinkPreview, createDraftStore, createJumpController, useConversationRuntime } from "./features/chat";
 import { DigestScreen } from "./features/digest";
 import { FocusScreen, FocusTraining, SetupChecklistReopen, columnName, createFocusSession, type FocusNotice, type FocusTrainingHandle } from "./features/focus";
@@ -78,7 +78,9 @@ function primeSettingsPages(client: QueryClient) {
 }
 
 type Overlay = "web-warning" | "confirm" | "about" | "settings" | "feed-edit" | "add-feed" | "reader" | "training" | "close-ask";
-type ReaderCitationOrigin = ReaderReturnPoint & { enter: () => void };
+/** 打开阅读器时根壳所在的位置：主视图或会话、阅读列表与搜索保活。引用来源记下它，回到文章时原样恢复。 */
+type ShellLocation = { view: MainView; threadId: number; context: string; list: ReaderList; search: boolean };
+type ReaderCitationOrigin = ReaderReturnPoint & { location: ShellLocation };
 
 export function App() {
   const [queries] = useState(() => new QueryClient({
@@ -139,12 +141,10 @@ function DesktopShell() {
   }).data ?? "";
   const [readerList, setReaderList] = useState<ReaderList>("focus");
   const readerListRef = useRef<ReaderList>("focus");
-  const readerOwner = useRef(focus);
   const [drafts] = useState(createDraftStore);
   const chatContext = threadId > 0 ? drafts.threadContext(threadId) : newChatContext;
   const [jump] = useState(createJumpController);
   const readerRef = useRef<ReaderHostHandle>(null);
-  const readerLeavingForChat = useRef(false);
   const trainingRef = useRef<FocusTrainingHandle>(null);
   // 评分的所有写入方（训练条、阅读器 x / 篇目踩）共用一条按文章的写入顺序。
   const [ratings] = useState(createArticleWriteOrder);
@@ -195,12 +195,11 @@ function DesktopShell() {
       if (id === "settings") { setConnectSeed(false); setSettingsAnchor(undefined); }
       if (id === "feed-edit") setEditFeed(null);
       // 阅读期间保留当前条目供上下篇定位，返回未读列表时按宿主范围重读。
+      // 搜索保活由阅读器的关闭去向决定（见 leaveReader）：引用发送转到对话时保留，引用来源还能回到这次阅读。
       if (id === "reader") {
         webLinks.cancel();
-        // 引用对话仍可返回这次阅读入口，搜索结果要随这条返回路径保活。
-        if (!readerLeavingForChat.current) setSearchAway(false);
         readerCitations.end();
-        void readerOwner.current.readerClosed(readerRef.current?.getReturnArticleId(), readerRef.current?.getDismissedArticleIds());
+        void readerListOwner(readerListRef.current, { focus, column })?.readerClosed(readerRef.current?.getReturnArticleId(), readerRef.current?.getDismissedArticleIds());
       }
     },
   });
@@ -249,30 +248,17 @@ function DesktopShell() {
       const captured = readerRef.current?.captureReturn();
       if (!captured) return null;
       // 从会话打开引用后再向它追问，沿用已有祖先，不能把会话自己记成返回入口。
-      const rootThread = (captured.entry.parents[0] ?? captured.entry).returnThread;
-      const previous = current.current.view === "chat" && target.kind === "thread" && target.threadId === current.current.threadId && rootThread?.threadId === target.threadId
+      const previous = current.current.view === "chat" && target.kind === "thread" && target.threadId === current.current.threadId && returnRootThread(captured.entry)?.threadId === target.threadId
         ? readerCitationsRef.current.origins.get(target.threadId) : undefined;
       const point = previous ? readerRef.current?.captureReturn(previous.entry) : captured;
       if (!point) return null;
-      const location = { ...current.current, context: newChatContext, list: readerListRef.current, search: searchAwayRef.current };
-      const enter = previous?.enter ?? (() => {
-        if (location.view === "chat") selectChatLocation(location.threadId, location.context);
-        else setView(location.view);
-        chooseReaderList(location.list);
-        setSearchAway(location.search);
-        readerOwner.current = location.list === "column" ? column : focus;
-        readerOwner.current.readerOpened();
-      });
-      return { ...point, enter, resume: (source?: ReaderCitationSource) => { enter(); return point.resume(source); } };
+      return { ...point, location: previous?.location ?? { ...current.current, context: newChatContext, list: readerListRef.current, search: searchAwayRef.current } };
     },
     notify: setToast, inert: (top !== undefined && top !== "reader") || commandPaletteOpen || !!pendingLeave,
     onSending: (id, context) => {
       const selection = selectChatLocation(id, context);
-      if (top === "reader") {
-        readerLeavingForChat.current = true;
-        overlays.closeTopWithoutGuard();
-        readerLeavingForChat.current = false;
-      }
+      // 转到对话不经阅读器的关闭去向：搜索保活留给引用来源回到这次阅读。
+      if (top === "reader") overlays.closeTopWithoutGuard();
       if (id > 0) {
         void chat.loadMessages(id).catch((err) => setToast({ message: formatNotice(t("notice.threadLoadFailed"), err) }));
       }
@@ -289,9 +275,7 @@ function DesktopShell() {
   const openArticle = useCallback((id: number, options?: ReaderOpenOptions) => {
     // 阅读中经搜索 / 设置换篇等同站内换篇：托盘及已改选的发到目标保留。
     if (options?.citationSource || !readerOpen.current) readerCitationsRef.current.begin(options?.citationSource ?? defaultCitationSource());
-    const owner = readerListRef.current === "column" ? column : focus;
-    readerOwner.current = owner;
-    owner.readerOpened();
+    readerListOwner(readerListRef.current, { focus, column })?.readerOpened();
     return readerRef.current?.openArticle(id, options) ?? Promise.resolve();
   }, [column, defaultCitationSource, focus]);
   const chooseReaderList = useCallback((next: ReaderList) => { readerListRef.current = next; setReaderList(next); }, []);
@@ -321,11 +305,11 @@ function DesktopShell() {
   }, [openArticle, conversationSource]);
   const openWebReader = useCallback((href: string, extracted?: WebVerifyStateEvent) => {
     if (!readerOpen.current) readerCitationsRef.current.begin(conversationSource() ?? defaultCitationSource());
-    readerOwner.current = focus;
-    focus.readerOpened();
+    // 网页阅读沿用阅读器当前所属的列表，不改指焦点。
+    readerListOwner(readerListRef.current, { focus, column })?.readerOpened();
     if (extracted) void readerRef.current?.openExtracted(extracted);
     else void readerRef.current?.openWebLink(href);
-  }, [conversationSource, defaultCitationSource, focus]);
+  }, [conversationSource, defaultCitationSource, focus, column]);
   const webLinks = useWebLinks({ openReader: openWebReader, openExtracted: event => openWebReader(event.url, event), notify: setToast,
     showWarning: () => open("web-warning"), closeWarning: () => { if (top === "web-warning") closeTop(); },
     prepareCitation: () => {
@@ -345,15 +329,26 @@ function DesktopShell() {
     return () => window.clearTimeout(timer);
   }, [hasWebHost]);
   const origin = readerCitations.origins.get(threadId || chatContext);
+  /** 回到引用来源：先恢复打开阅读器时根壳所在的位置，再恢复那次阅读。 */
   const openOriginArticle = () => {
     if (!origin) return;
     const source = conversationSource() ?? defaultCitationSource();
     readerCitations.begin(source);
+    const { location } = origin;
+    if (location.view === "chat") selectChatLocation(location.threadId, location.context);
+    else setView(location.view);
+    chooseReaderList(location.list);
+    setSearchAway(location.search);
+    readerListOwner(location.list, { focus, column })?.readerOpened();
     void origin.resume(source).catch(err => setToast({ message: formatNotice(i18n.t("host.openFailedPrefix", { ns: "reader" }), err) }));
   };
-  const returnToThread = (id: number) => {
-    if (id === 0 || id === threadId) setView("chat");
-    else selectChatLocation(id);
+  /** 阅读器自己关闭后回哪里：留在主视图、回到来源会话，或重新打开搜索。 */
+  const leaveReader = (exit: ReaderExit) => {
+    if (exit.to === "search") { returnToSearch(exit.articleId); return; }
+    setSearchAway(false);
+    if (exit.to !== "thread") return;
+    if (exit.threadId === 0 || exit.threadId === threadId) setView("chat");
+    else selectChatLocation(exit.threadId);
   };
   const rateArticle = useCallback((row: ArticleView, up: boolean, changed?: (feedback: number) => void) => trainingRef.current?.rate(row, up, changed), []);
   // 两个焦点列表都可能显示这篇：评分标记一起改。
@@ -549,11 +544,11 @@ function DesktopShell() {
         meter={<ChatContextMeter value={chat.modelFor(threadId, chatContext)} usage={chat.contextFor(threadId)} />} /> : null}
     </main>
     <FocusReader onOpenUrl={openContentLink} ref={readerRef} focus={focus} column={column} columnName={columnTitle} feeds={feedsSession} list={readerList} open={stack.includes("reader")} dismissible={top === "reader"}
-      onShowFeed={id => { overlays.closeTopWithoutGuard(); void feedsSession.setScope(`feed:${id}`, "all"); setView("feeds"); }}
+      onShowFeed={id => { setSearchAway(false); overlays.closeTopWithoutGuard(); void feedsSession.setScope(`feed:${id}`, "all"); setView("feeds"); }}
       shortcuts={top === "reader" && !commandPaletteOpen && !pendingLeave} inert={trapBackground} style={layer("reader")}
       onAsk={(title, message, onOk) => { setConfirm({ title, message, onOk }); open("confirm"); }}
       onTranslateSettings={() => { setSettingsTab("translate"); open("settings"); }}
-      onRequestOpen={() => open("reader")} onClose={overlays.closeTopWithoutGuard} onCite={readerCitations.add} citationTray={readerCitations.tray} onTrayEscape={readerCitations.escape} onContinueAsking={readerCitations.ask} onReturnToThread={returnToThread} onReturnToSearch={returnToSearch} notify={setToast} onRateArticle={rateArticle} onDislikeArticle={dislikeArticle} />
+      onRequestOpen={() => open("reader")} onClose={overlays.closeTopWithoutGuard} onCite={readerCitations.add} citationTray={readerCitations.tray} onTrayEscape={readerCitations.escape} onContinueAsking={readerCitations.ask} onExit={leaveReader} notify={setToast} onRateArticle={rateArticle} onDislikeArticle={dislikeArticle} />
     {stack.includes("settings") && <div className="overlay settings-overlay" style={layer("settings")} inert={top !== "settings" || commandPaletteOpen || !!pendingLeave}>
       <div ref={settingsRootRef} className="drawer settings settings-drawer" role="dialog" aria-modal={modalTop === "settings" && !commandPaletteOpen}
         aria-labelledby="settings-title" aria-describedby="settings-desc">

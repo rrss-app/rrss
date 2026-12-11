@@ -56,8 +56,8 @@ describe("ReaderHost standalone", () => {
     });
   }
 
-  /** 最小根壳：只维护「阅读器是否打开」，其余回调记录调用。 */
-  function setup(paginated = false, extra: Array<ReturnType<typeof focusRow>> = [], webContext: React.ContextType<typeof WebLinksContext> = null) {
+  /** 最小根壳：只维护「阅读器是否打开」，其余回调记录调用。`source` 时提供来源视图。 */
+  function setup(paginated = false, extra: Array<ReturnType<typeof focusRow>> = [], webContext: React.ContextType<typeof WebLinksContext> = null, source = false) {
     let articles = paginated ? TWO_ARTICLE_PAGE.articles.slice(0, 1) : [...TWO_ARTICLE_PAGE.articles, ...extra];
     let hasMore = paginated;
     const nav = () => ({ articles, hasMore });
@@ -72,9 +72,10 @@ describe("ReaderHost standalone", () => {
       onAsk: vi.fn(),
       onCite: vi.fn(),
       onContinueAsking: vi.fn(),
-      onReturnToThread: vi.fn(),
+      onExit: vi.fn(),
       notify: vi.fn(),
     };
+    const onShowFeed = vi.fn();
     let open = false;
     const props = (): ReaderHostProps => ({
       open,
@@ -83,6 +84,7 @@ describe("ReaderHost standalone", () => {
       inert: false,
       nav: { ...nav(), getCurrent: nav, loadMore: async () => { articles = TWO_ARTICLE_PAGE.articles; hasMore = false; } },
       ...calls,
+      ...(source ? { onShowFeed } : {}),
     });
     let rerender: () => void = () => {};
     function Probe() {
@@ -558,7 +560,7 @@ describe("ReaderHost standalone", () => {
     // 同篇重新打开不等于换篇；关闭句柄用于根壳 Esc / Backspace。
     await act(async () => { await ref.current!.openArticle(ARTICLE_A); });
     act(() => ref.current!.close());
-    expect(calls.onReturnToThread).toHaveBeenCalledWith(9);
+    expect(calls.onExit).toHaveBeenLastCalledWith({ to: "thread", threadId: 9 });
     await act(async () => { await ref.current!.openArticle(ARTICLE_A, { citationSource: { kind: "thread", threadId: 9, title: "原会话" } }); });
     key("j"); await harness.flush();
     key("k"); await harness.flush();
@@ -566,7 +568,7 @@ describe("ReaderHost standalone", () => {
     expect(calls.onContinueAsking).toHaveBeenCalledOnce();
     expect(host.querySelector(".reader-title")?.textContent).toBe("甲文");
     act(() => ref.current!.close());
-    expect(calls.onReturnToThread).toHaveBeenCalledTimes(1);
+    expect(calls.onExit).toHaveBeenLastCalledWith({ to: "main" });
     expect(ref.current!.getSourceArticle()).toBeNull();
   });
 
@@ -591,7 +593,7 @@ describe("ReaderHost standalone", () => {
     act(() => ref.current!.close());
     await harness.flush();
     expect(ref.current!.getSourceArticle()).toBeNull();
-    expect(calls.onReturnToThread).not.toHaveBeenCalled();
+    expect(calls.onExit).not.toHaveBeenCalledWith(expect.objectContaining({ to: "thread" }));
   });
 
   it("keeps the original entry when a conversation citation opens a different article and a detour", async () => {
@@ -614,7 +616,7 @@ describe("ReaderHost standalone", () => {
     act(() => ref.current!.close());
     await harness.flush();
     expect(ref.current!.getSourceArticle()).toBeNull();
-    expect(calls.onReturnToThread).not.toHaveBeenCalled();
+    expect(calls.onExit).not.toHaveBeenCalledWith(expect.objectContaining({ to: "thread" }));
   });
 
   it.each([false, true])("ignores a superseded return-path load, including failure (%s)", async failure => {
@@ -795,6 +797,188 @@ describe("ReaderHost standalone", () => {
     expect(host.querySelector(".reader-view-rail")).toBeNull();
     expect(box.stub!.callCount("translate")).toBe(0);
     window.getSelection()!.removeAllRanges();
+  });
+
+  describe("navigation entries", () => {
+    const view = (id: number, extra: Parameters<typeof readerView>[1] = {}) => readerView(id, { title: `Article ${id}`, feed_title: "Example source", ...extra });
+    const webInfo = (article_id: number, url: string) => ({ article_id, temporary: true, actual_host: "web.example", actual_url: url, layer: "General" as const, text_chars: 100, image_count: 0 });
+    const relatedItem = (id: number) => ({ article_id: id, feed_id: 1, feed_title: "Example source", icon_href: "", title: `Article ${id}`, published_at: null, one_liner: "", read: false, similarity: 0.9 });
+    const extracted = (id: number, url: string): WebVerifyStateEvent => ({ label: "web-1", url, state: "Extracted", article_id: id, title: null, text_chars: 100, image_count: 0, reason: null });
+    const waf = { kind: "Waf", error: { code: "reader_fulltext_waf", detail: "HTTP 403" } };
+    /** 查询结果经计时器通知；等一轮再刷新。 */
+    const settle = async () => { await harness.flush(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); await harness.flush(); };
+    beforeEach(() => {
+      box.stub!.handle("openArticle", id => view(id));
+      box.stub!.handle("reader", id => view(id));
+    });
+
+    it("list opens start a new return path and close back to the main view with the list return", async () => {
+      box.stub!.handle("openWebLink", url => webInfo(10, url));
+      const { ref, host, calls } = setup();
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+      await act(async () => { await ref.current!.openWebLink("https://web.example/story"); });
+      expect(title(host)).toBe("Article 10");
+      await act(async () => { await ref.current!.openArticle(ARTICLE_B, { returnToList: true }); });
+      expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_B);
+      act(() => ref.current!.close());
+      expect(calls.onClose).toHaveBeenCalledOnce();
+      expect(calls.onExit).toHaveBeenCalledExactlyOnceWith({ to: "main" });
+    });
+
+    it("a search entry pages through its results and closes back to the search at the article being read", async () => {
+      box.stub!.handle("searchHitBlocks", () => ({ source_hash: "other", total: 0, title_match: true, hits: [] }));
+      const { ref, host, calls } = setup();
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { skipNav: true, search: { query: "q", results: [ARTICLE_A, ARTICLE_B], bodyMatch: false } }); });
+      key("j"); await harness.flush();
+      expect(title(host)).toBe("Article 2");
+      expect(ref.current!.getReturnArticleId()).toBeNull();
+      act(() => ref.current!.close());
+      expect(calls.onExit).toHaveBeenCalledExactlyOnceWith({ to: "search", articleId: ARTICLE_B });
+      expect(calls.onClose).toHaveBeenCalledOnce();
+    });
+
+    it("related reading detours once from the end and returns to the article it left", async () => {
+      box.stub!.handle("relatedArticles", id => id === ARTICLE_A ? [relatedItem(3)] : []);
+      const { ref, host } = setup();
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+      await settle();
+      await act(async () => host.querySelector<HTMLButtonElement>(".reader-related-row")!.click());
+      await harness.flush();
+      expect(title(host)).toBe("Article 3");
+      expect(host.querySelector(".reader-related-row")).toBeNull();
+      expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_A);
+      act(() => { expect(ref.current!.back()).toBe(true); });
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("the source view detours once, moves inside the detour without stacking and returns to the origin", async () => {
+      box.stub!.handle("feedsPage", () => ({ articles: [1, 2, 3].map(id => focusRow(id, `Article ${id}`)), has_more: false, next_cursor: null, hidden_count: 0, scope: "feed:1" }));
+      const { ref, host } = setup(false, [], null, true);
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+      act(() => host.querySelector<HTMLButtonElement>("button.reader-source")!.click());
+      await settle();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-reader-drawer-row="2"] .reader-article-drawer-main')!.click());
+      await harness.flush();
+      expect(title(host)).toBe("Article 2");
+      key("j"); await harness.flush();
+      expect(title(host)).toBe("Article 3");
+      expect(ref.current!.getReturnArticleId()).toBe(ARTICLE_A);
+      act(() => { expect(ref.current!.back()).toBe(true); });
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("a web link stacks the page it leaves, ignores the same address and unwinds to an article already on the path", async () => {
+      box.stub!.handle("openWebLink", url => webInfo(url.endsWith("/alias") ? ARTICLE_A : 10, url));
+      const { ref, host } = setup();
+      await open(ref, ARTICLE_A);
+      await act(async () => { await ref.current!.openWebLink("https://web.example/story"); });
+      expect(title(host)).toBe("Article 10");
+      await act(async () => { await ref.current!.openWebLink("https://web.example/story"); });
+      expect(box.stub!.callCount("openWebLink")).toBe(1);
+      await act(async () => { await ref.current!.openWebLink("https://web.example/alias"); });
+      await harness.flush();
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("a failed web link stops on the failure page, whose back restores the article it left without stacking retries", async () => {
+      const { ref, host } = setup();
+      await open(ref, ARTICLE_A);
+      const failing = box.stub!.deferNext("openWebLink");
+      act(() => { void ref.current!.openWebLink("https://web.example/blocked"); });
+      failing.reject(waf);
+      await harness.flush();
+      expect(host.querySelector(".web-failure")).not.toBeNull();
+      const retry = box.stub!.deferNext("openWebLink");
+      act(() => [...host.querySelectorAll<HTMLButtonElement>(".web-failure button")].find(button => button.textContent === i18n.t("web.failure.retry", { ns: "reader" }))!.click());
+      retry.reject(waf);
+      await harness.flush();
+      expect(host.querySelector(".web-failure")).not.toBeNull();
+      act(() => { expect(ref.current!.back()).toBe(true); });
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("web extraction refreshes the article on screen, unwinds to one on the path, and otherwise stacks the current page", async () => {
+      const { ref, host } = setup();
+      await open(ref, ARTICLE_A);
+      box.stub!.handle("reader", id => view(id, { summary: "Refreshed body" }));
+      await act(async () => { await ref.current!.openExtracted(extracted(ARTICLE_A, "https://web.example/a")); });
+      expect(summary(host)).toContain("Refreshed body");
+      await act(async () => { await ref.current!.openExtracted(extracted(10, "https://web.example/b")); });
+      expect(title(host)).toBe("Article 10");
+      await act(async () => { await ref.current!.openExtracted(extracted(ARTICLE_A, "https://web.example/a")); });
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("a related article that fails to open withdraws its return layer and keeps the article it left", async () => {
+      box.stub!.handle("relatedArticles", id => id === ARTICLE_A ? [relatedItem(3)] : []);
+      box.stub!.handle("summarize", () => "Summary after the failed detour");
+      const { ref, host, calls } = setup();
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+      await settle();
+      const failing = box.stub!.deferNext("openArticle");
+      act(() => host.querySelector<HTMLButtonElement>(".reader-related-row")!.click());
+      failing.reject(new Error("offline"));
+      await harness.flush();
+      expect(title(host)).toBe("Article 1");
+      expect(calls.notify).toHaveBeenCalledOnce();
+      // 原文仍归阅读器所有：阅读工具照常生效。
+      act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${i18n.t("menu.summarize", { ns: "reader" })}"]`)!.click());
+      await harness.flush();
+      expect(summary(host)).toContain("Summary after the failed detour");
+      // 返回路径上没有多出来的一层：一步就关闭。
+      act(() => ref.current!.close());
+      expect(calls.onClose).toHaveBeenCalledOnce();
+    });
+
+    it.each(["link", "extraction"] as const)("a web %s whose article fails to load stops on the failure page, whose back restores the article it left", async via => {
+      box.stub!.handle("openWebLink", url => webInfo(10, url));
+      const { ref, host } = setup();
+      await open(ref, ARTICLE_A);
+      const failing = box.stub!.deferNext("openArticle");
+      const url = "https://web.example/story";
+      act(() => { void (via === "link" ? ref.current!.openWebLink(url) : ref.current!.openExtracted(extracted(10, url))); });
+      await harness.flush();
+      failing.reject(new Error("offline"));
+      await harness.flush();
+      expect(host.querySelector(".web-failure")).not.toBeNull();
+      act(() => { expect(ref.current!.back()).toBe(true); });
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("a source article that fails to open inside the detour stays on the detour article", async () => {
+      box.stub!.handle("feedsPage", () => ({ articles: [1, 2, 3].map(id => focusRow(id, `Article ${id}`)), has_more: false, next_cursor: null, hidden_count: 0, scope: "feed:1" }));
+      const { ref, host } = setup(false, [], null, true);
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { returnToList: true }); });
+      act(() => host.querySelector<HTMLButtonElement>("button.reader-source")!.click());
+      await settle();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-reader-drawer-row="2"] .reader-article-drawer-main')!.click());
+      await harness.flush();
+      const failing = box.stub!.deferNext("openArticle");
+      key("j");
+      failing.reject(new Error("offline"));
+      await harness.flush();
+      expect(title(host)).toBe("Article 2");
+      act(() => { expect(ref.current!.back()).toBe(true); });
+      expect(title(host)).toBe("Article 1");
+      act(() => { expect(ref.current!.back()).toBe(false); });
+    });
+
+    it("a message entry has no list and closes back to the main view", async () => {
+      const { ref, host, calls } = setup();
+      await act(async () => { await ref.current!.openArticle(ARTICLE_A, { skipNav: true, citationSource: { kind: "new" } }); });
+      key("j"); await harness.flush();
+      expect(title(host)).toBe("Article 1");
+      expect(ref.current!.getReturnArticleId()).toBeNull();
+      act(() => ref.current!.close());
+      expect(calls.onClose).toHaveBeenCalledOnce();
+      expect(calls.onExit).toHaveBeenCalledExactlyOnceWith({ to: "main" });
+    });
   });
 
   describe("programmatic scrolls and the opening hold", () => {

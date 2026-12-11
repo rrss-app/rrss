@@ -7,6 +7,7 @@ import { api, type ArticleView, type DiagnosticsPage } from "./lib/api";
 import { PREVIEW_DIGESTS, PREVIEW_FEEDS, PREVIEW_FOCUS } from "./lib/preview";
 import { createReactHarness } from "./test/react";
 import { click, clickText, pressKey, typeInto } from "./test/fixtures/shell";
+import { i18n } from "./i18n";
 import { focusRow, readerView, translationReply, translationSnapshot } from "./test/fixtures/reader";
 
 // 这里只保留跨域装配路径；组件渲染和纯函数在所属模块直接测试。
@@ -148,6 +149,43 @@ it("removes the final clustered favorite through the reader and returns to an em
   await leaveSearchReader(host);
   expect(host.querySelector(".empty")?.textContent).toContain("还没有收藏");
   for (const text of ["一组相近", "簇内唯一收藏"]) expect(host.textContent).not.toContain(text);
+});
+
+it("a reader opened from the feeds page, and a web page opened inside it, never hand the return to the focus list", async () => {
+  const article = focusRow(77, "Feeds article");
+  vi.spyOn(api, "feeds").mockResolvedValue(PREVIEW_FEEDS);
+  // 焦点列表是「未读」：它一旦被当成阅读器的归属，关闭时就会重读。
+  vi.spyOn(api, "focus").mockResolvedValue({ ...PREVIEW_FOCUS, list_scope: "unread", articles: [focusRow(1, "Focus article")] });
+  vi.spyOn(api, "feedsPage").mockResolvedValue({ articles: [article], has_more: false, next_cursor: null, hidden_count: 0, scope: "all" });
+  vi.spyOn(api, "linkSafety").mockResolvedValue({ warnings: [] } as unknown as Awaited<ReturnType<typeof api.linkSafety>>);
+  vi.spyOn(api, "openWebLink").mockRejectedValue({ kind: "Network", error: { code: "reader_fulltext_network", detail: "offline" } });
+  // 订阅时间线是虚拟列表：给出视口尺寸才会渲染行。
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+  const { host } = harness.mount(<App />);
+  await flush();
+  click([...host.querySelectorAll(".nav-item")].find((item) => item.textContent?.includes(i18n.t("view.feeds", { ns: "feeds" }))));
+  await flush();
+  const focusReads = () => vi.mocked(api.focus).mock.calls.length;
+  const before = focusReads();
+  click(host.querySelector('button.feeds-item[data-article-id="77"]'));
+  await flush();
+  expect(host.querySelector(".reader-stage")).not.toBeNull();
+  pressKey("Escape");
+  await flush();
+  expect(host.querySelector(".reader-stage")).toBeNull();
+  click(host.querySelector('button.feeds-item[data-article-id="77"]'));
+  await flush();
+  click(host.querySelector(".drawer.reader [data-reader-document] a"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await flush();
+  expect(host.querySelector(".web-failure")).not.toBeNull();
+  pressKey("Escape");
+  await flush();
+  pressKey("Escape");
+  await flush();
+  expect(host.querySelector(".reader-stage")).toBeNull();
+  expect(focusReads()).toBe(before);
 });
 
 it("traps settings focus, gives search priority and restores the opener", async () => {
