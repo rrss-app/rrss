@@ -7,6 +7,7 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 ### Changed
 
 - Article images now load lazily as you scroll instead of pre-decoding off-screen images in the background, reducing renderer and GPU memory usage when reading image-heavy articles and browsing across multiple articles.
+- Smaller application: the Windows executable is about 22% smaller and its download about 18% smaller.
 
 ## [0.5.3] - 2026-12-10
 

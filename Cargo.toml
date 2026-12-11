@@ -82,7 +82,59 @@ debug = 2
 
 # 发布编译：面向最终用户，不带调试符号，开启跨 crate 内联与单代码单元。
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# 默认按体积优化；聚类、排序、SQLite、正文抽取与匹配这些热点保持按速度优化。
+[profile.release.package.rrss-core]
+opt-level = 3
+
+[profile.release.package.rrss-focus]
+opt-level = 3
+
+[profile.release.package.rrss-render]
+opt-level = 3
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release.package.sqlite-vec]
+opt-level = 3
+
+[profile.release.package.rusqlite]
+opt-level = 3
+
+[profile.release.package.dom_smoothie]
+opt-level = 3
+
+[profile.release.package.libreadability]
+opt-level = 3
+
+[profile.release.package.dom_query]
+opt-level = 3
+
+[profile.release.package.scraper]
+opt-level = 3
+
+[profile.release.package.selectors]
+opt-level = 3
+
+[profile.release.package.html5ever]
+opt-level = 3
+
+[profile.release.package.markup5ever]
+opt-level = 3
+
+[profile.release.package.ammonia]
+opt-level = 3
+
+[profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.aho-corasick]
+opt-level = 3
+
+[profile.release.package.memchr]
+opt-level = 3
