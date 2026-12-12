@@ -338,6 +338,24 @@ pub struct PiRelease {
 }
 
 impl Os {
+    /// True when the given spelling refers directly to the resolved path. Windows
+    /// canonicalization adds an extended prefix even for ordinary drive and UNC
+    /// paths. Comparing only that prefix difference preserves case-sensitive names.
+    pub(crate) fn matches_canonical_path(self, path: &Path, canonical: &Path) -> bool {
+        if path == canonical {
+            return true;
+        }
+        if !self.is_windows() {
+            return false;
+        }
+        let path = path.as_os_str().as_encoded_bytes();
+        let canonical = canonical.as_os_str().as_encoded_bytes();
+        if let Some(unc) = canonical.strip_prefix(br"\\?\UNC\") {
+            return path.strip_prefix(br"\\") == Some(unc);
+        }
+        canonical.strip_prefix(br"\\?\") == Some(path)
+    }
+
     /// 当前编译目标。
     pub const fn current() -> Self {
         if cfg!(target_os = "linux") {
@@ -707,6 +725,23 @@ fn windows_ui_languages() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_path_spelling_only_ignores_the_extended_prefix() {
+        use super::{Os, Path};
+
+        for (path, canonical) in [
+            (r"C:\library\rrss.db", r"\\?\C:\library\rrss.db"),
+            (r"\\host\share\rrss.db", r"\\?\UNC\host\share\rrss.db"),
+        ] {
+            assert!(Os::Windows.matches_canonical_path(Path::new(path), Path::new(canonical)));
+            assert!(!Os::Linux.matches_canonical_path(Path::new(path), Path::new(canonical)));
+        }
+        assert!(!Os::Windows.matches_canonical_path(
+            Path::new(r"C:\alias\rrss.db"),
+            Path::new(r"\\?\C:\target\rrss.db"),
+        ));
+    }
+
     #[test]
     fn posix_locales_follow_gettext_order() {
         use super::posix_ui_languages as langs;

@@ -508,7 +508,7 @@ impl Runtime {
     ) -> anyhow::Result<Arc<Self>> {
         let path = network.db_path();
         let _ = db::open_at(path)?;
-        let path = path.canonicalize()?;
+        let path = db::pool::database_key(path);
         let mut runtimes = RUNTIMES.get_or_init(Mutex::default).lock().unwrap();
         runtimes.retain(|weak| weak.strong_count() > 0);
         if let Some(existing) = runtimes
@@ -1533,7 +1533,7 @@ impl Runtime {
 }
 
 pub(crate) fn configuration_changed(path: &Path, revision: u64) {
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = db::pool::database_key(path);
     let runtimes: Vec<_> = RUNTIMES
         .get_or_init(Mutex::default)
         .lock()

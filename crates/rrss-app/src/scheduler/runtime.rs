@@ -250,7 +250,7 @@ impl Scheduler {
         let path = network.db_path().to_owned();
         let cooldown_store = super::cooldown::Store::for_database(key);
         let shared = Arc::new(Shared {
-            work: super::BackgroundWork::for_run(key, &path),
+            work: super::BackgroundWork::for_run(key),
             capacity: super::model_capacity::Capacity::for_database(key),
             path,
             network,

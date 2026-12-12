@@ -346,6 +346,7 @@ pub fn run() -> anyhow::Result<()> {
     .build(tauri::generate_context!())?
     .run(|app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
+            app.state::<tray::Tray>().stop_cache_reclaim();
             let scheduler = app.state::<AppState>().scheduler.clone();
             if !tauri::async_runtime::block_on(scheduler.shutdown()) {
                 tracing::warn!(

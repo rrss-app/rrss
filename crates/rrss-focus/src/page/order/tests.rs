@@ -366,6 +366,29 @@ fn flood_is_finite_and_quality_lane_preserves_older_relevant_work() {
 }
 
 #[test]
+fn recovery_preserves_switched_scores_and_breaks_ties_by_id() {
+    let (_dir, conn) = fixture();
+    fill(&conn, 1, 80, -45 * 86_400_000);
+    conn.execute_batch(
+        "UPDATE articles SET published_at=(SELECT MIN(published_at) FROM articles);
+         UPDATE articles SET score=4,interest_boost=-4 WHERE id=1;
+         UPDATE articles SET score=-1,interest_boost=6 WHERE id=2;
+         UPDATE articles SET score=3 WHERE id IN (3,4);",
+    )
+    .unwrap();
+    let recovered = || {
+        let mut ids: Vec<_> = collect_pages(&conn, 1).iter().map(|c| c.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(recovered(), [2, 4]);
+    db::set_setting_enabled(&conn, db::INTEREST_BOOST_ENABLED_KEY, false).unwrap();
+    assert_eq!(recovered(), [1, 4]);
+    conn.execute("UPDATE articles SET score=0", []).unwrap();
+    assert_eq!(recovered(), [80]);
+}
+
+#[test]
 fn dates_recovery_exposure_and_explicit_saved_retrieval_have_distinct_boundaries() {
     let (_dir, conn) = fixture();
     let now = now_ms();

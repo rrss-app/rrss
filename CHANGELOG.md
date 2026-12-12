@@ -6,6 +6,8 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ### Changed
 
+- Focus uses less memory during full refreshes and ranks new articles faster in large libraries, especially when several feeds update in a row. It also skips redundant writes and opens faster during refreshes in libraries with many unscored articles.
+- RRSS frees cold SQLite page caches after it has been in the system tray for a minute and keeps the two most recently used idle connections warm.
 - Article images now load lazily as you scroll instead of pre-decoding off-screen images in the background, reducing renderer and GPU memory usage when reading image-heavy articles and browsing across multiple articles.
 - Smaller application: the Windows executable is about 22% smaller and its download about 18% smaller.
 

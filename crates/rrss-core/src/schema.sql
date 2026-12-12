@@ -121,6 +121,8 @@ CREATE TABLE article_rank (
     computed_at INTEGER NOT NULL
 );
 
+CREATE INDEX idx_article_rank_version ON article_rank(algo_version);
+
 CREATE INDEX idx_articles_expires ON articles(expires_at) WHERE expires_at IS NOT NULL;
 CREATE INDEX idx_articles_feed ON articles (feed_id);
 -- Admission ranges use first ingestion for unknown/future publication dates.
@@ -129,6 +131,11 @@ CREATE INDEX idx_articles_focus_date ON articles (
     (CASE WHEN published_at>0 THEN MIN(published_at,created_at) ELSE created_at END) DESC,
     id DESC
 );
+CREATE INDEX idx_articles_focus_positive ON articles (
+    feed_id,
+    (CASE WHEN published_at>0 THEN MIN(published_at,created_at) ELSE created_at END) DESC,
+    id DESC
+) WHERE MAX(score,interest_boost)>0;
 
 CREATE INDEX idx_articles_published ON articles (published_at DESC);
 CREATE INDEX idx_articles_unread ON articles (read, published_at DESC);

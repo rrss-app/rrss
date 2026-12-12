@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod engagement;
 
-use engagement::{Language, SessionSummary};
 use crate::{Error, Result, db};
+use engagement::{Language, SessionSummary};
 
 pub const RETENTION_MS: i64 = 180 * 24 * 3600 * 1000;
 
@@ -203,22 +203,21 @@ pub fn rows<T>(
         .collect())
 }
 
+// Start from the event window. Materializing all permanent article IDs here
+// made even a library without any events pay for a complete article scan.
+const EVENTS_SQL: &str = "SELECT e.article_id,e.kind,e.exposure_id,e.at
+    FROM article_events e JOIN articles a ON a.id=e.article_id
+    WHERE e.at>=?1 AND e.at<?2 AND a.expires_at IS NULL ORDER BY e.at,e.id";
+
 pub fn load_events(conn: &Connection, since: i64, until: i64) -> Result<Vec<ArticleEvent>> {
-    rows(
-        conn,
-        "SELECT article_id,kind,exposure_id,at FROM article_events
-         WHERE article_id IN (SELECT id FROM articles WHERE expires_at IS NULL) AND at>=?1 AND at<?2 ORDER BY at,id",
-        since,
-        until,
-        |r| {
-            Ok(ArticleEvent {
-                article_id: r.get(0)?,
-                kind: r.get(1)?,
-                exposure_id: r.get(2)?,
-                at: r.get(3)?,
-            })
-        },
-    )
+    rows(conn, EVENTS_SQL, since, until, |r| {
+        Ok(ArticleEvent {
+            article_id: r.get(0)?,
+            kind: r.get(1)?,
+            exposure_id: r.get(2)?,
+            at: r.get(3)?,
+        })
+    })
 }
 
 /// UTC 半开窗口；沿用回放的空值容错、语言推断与摘要源判定。
@@ -311,6 +310,34 @@ mod tests {
         )
         .unwrap();
         (dir, conn)
+    }
+
+    #[test]
+    fn events_seek_the_window_with_stable_ties_and_exclude_temporary_articles() {
+        let (_dir, conn) = fixture();
+        conn.execute_batch(
+            "INSERT INTO articles(id,feed_id,created_at,expires_at) VALUES(2,1,0,20);
+          INSERT INTO article_events(article_id,kind,at) VALUES
+          (1,'up',1),(1,'down',2),(2,'star',2),(1,'up',2),(1,'star',3);",
+        )
+        .unwrap();
+        let events = load_events(&conn, 2, 3).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, EventKind::Down);
+        assert_eq!(events[1].kind, EventKind::Up);
+        let plan = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {EVENTS_SQL}"))
+            .unwrap()
+            .query_map([2, 3], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" ");
+        assert!(
+            plan.contains("idx_article_events_time")
+                && plan.contains("SEARCH a USING INTEGER PRIMARY KEY"),
+            "{plan}"
+        );
     }
 
     fn exposure(at: i64) -> Exposure {

@@ -74,6 +74,16 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     }
     apply_settings_patches(conn)?;
     ensure_digest_period_index(conn)?;
+    // Additive, non-unique indexes only. Backfill current v55 libraries on
+    // open without preventing older clients from opening the same database.
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_article_rank_version ON article_rank(algo_version);
+         CREATE INDEX IF NOT EXISTS idx_articles_focus_positive ON articles (
+            feed_id,
+            (CASE WHEN published_at>0 THEN MIN(published_at,created_at) ELSE created_at END) DESC,
+            id DESC
+         ) WHERE MAX(score,interest_boost)>0;",
+    )?;
     // 补全新增 prompt / task_bindings（如 digest_pick_*）。
     crate::ai_store::seed_defaults(conn)?;
     Ok(())
@@ -940,6 +950,49 @@ mod tests {
             })
             .unwrap();
         assert_eq!(custom, 1);
+    }
+
+    #[test]
+    fn rank_indexes_backfill_v55_without_changing_cached_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::db::open_at(&dir.path().join("rank-index.db")).unwrap();
+        let index = |name: &str| {
+            let sql: String = conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            sql.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let version = index("idx_article_rank_version");
+        let positive = index("idx_articles_focus_positive");
+        conn.execute_batch(
+            "DROP INDEX idx_article_rank_version;
+            DROP INDEX idx_articles_focus_positive;
+            INSERT INTO feeds(id,url,created_at) VALUES(1,'https://rank.example/feed',0);
+            INSERT INTO articles(id,feed_id,title,created_at) VALUES(1,1,'sample',1);
+            INSERT INTO article_rank VALUES(1,4,'[]',-1,2);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(version, index("idx_article_rank_version"));
+        assert_eq!(positive, index("idx_articles_focus_positive"));
+        assert_eq!(
+            conn.query_row(
+                "SELECT boost,algo_version,computed_at FROM article_rank WHERE article_id=1",
+                [],
+                |r| Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?
+                ))
+            )
+            .unwrap(),
+            (4, -1, 2)
+        );
     }
 
     #[test]

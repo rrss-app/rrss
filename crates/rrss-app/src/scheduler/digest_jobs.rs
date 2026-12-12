@@ -298,7 +298,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().canonicalize().unwrap().join("test.db");
-        let old = BackgroundWork::for_run(&path, &path);
+        let old = BackgroundWork::for_run(&path);
         run_task(&path, "daily", false, {
             let path = path.clone();
             let old = old.clone();
@@ -307,7 +307,7 @@ mod tests {
                 let old = old.clone();
                 async move {
                     // Replace discovery while the old generation is being polled.
-                    let new = BackgroundWork::for_run(&path, &path);
+                    let new = BackgroundWork::for_run(&path);
                     assert!(!Arc::ptr_eq(&old, &new));
                     assert!(Arc::ptr_eq(&BackgroundWork::for_database(&path), &old));
                     Ok(false)

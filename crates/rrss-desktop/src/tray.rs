@@ -32,6 +32,7 @@ const BEFORE_EXIT_WAIT: Duration = Duration::from_secs(1);
 /// `window.hide()` 后留出极短窗口让主页面在隐藏态提交干净的一帧（清掉关闭键悬停红底并完成
 /// 托盘写出 IPC），再冻结 WebView2，避免旧合成帧把红底关闭键带到下次唤回首帧。
 const TRAY_FREEZE_DELAY: Duration = Duration::from_millis(50);
+const TRAY_CACHE_IDLE: Duration = Duration::from_secs(60);
 
 /// 托盘菜单项（换语言时改文字）、隐藏/可见状态、隐藏期脏标记与退出握手。
 pub struct Tray {
@@ -69,6 +70,34 @@ impl Tray {
 
     pub fn is_hidden(&self) -> bool {
         self.hidden.load(Ordering::SeqCst)
+    }
+
+    fn begin_hide(&self) -> u64 {
+        let epoch = self
+            .hide_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        self.hidden.store(true, Ordering::SeqCst);
+        epoch
+    }
+
+    fn restore_visibility(&self) -> bool {
+        self.hide_epoch.fetch_add(1, Ordering::SeqCst);
+        self.hidden.swap(false, Ordering::SeqCst)
+    }
+
+    fn hidden_in_epoch(&self, epoch: u64) -> bool {
+        self.is_hidden()
+            && self.hide_epoch.load(Ordering::SeqCst) == epoch
+            && !self.quitting.load(Ordering::SeqCst)
+    }
+
+    pub fn stop_cache_reclaim(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+    }
+
+    fn begin_quit(&self) -> bool {
+        !self.quitting.swap(true, Ordering::SeqCst)
     }
 
     pub fn presence(&self) -> WindowPresence {
@@ -171,7 +200,7 @@ async fn await_before_exit(app: &AppHandle) {
 /// 统一退出入口（托盘菜单、直接退出、关闭询问选退出），防重入且不阻塞 UI 线程。
 pub fn request_quit(app: &AppHandle) {
     let tray = app.state::<Tray>();
-    if tray.quitting.swap(true, Ordering::SeqCst) {
+    if !tray.begin_quit() {
         return;
     }
     let handle = app.clone();
@@ -226,7 +255,7 @@ pub async fn close_choice(
     let decision = CloseAction::from(choice).decision(has_tray(app));
     if decision == CloseDecision::Quit {
         let tray = app.state::<Tray>();
-        if tray.quitting.swap(true, Ordering::SeqCst) {
+        if !tray.begin_quit() {
             return Ok(());
         }
         if remember {
@@ -329,8 +358,7 @@ pub fn show_main(app: &AppHandle) {
         return;
     };
     let tray = app.state::<Tray>();
-    tray.hide_epoch.fetch_add(1, Ordering::SeqCst);
-    let restored = tray.hidden.swap(false, Ordering::SeqCst);
+    let restored = tray.restore_visibility();
     let restored_payload = if restored {
         let hidden_ms = tray
             .hidden_at
@@ -390,8 +418,7 @@ fn apply(app: &AppHandle, decision: CloseDecision) {
         }
         CloseDecision::Hide => {
             let tray = app.state::<Tray>();
-            let epoch = tray.hide_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            tray.hidden.store(true, Ordering::SeqCst);
+            let epoch = tray.begin_hide();
             if let Ok(mut slot) = tray.hidden_at.lock() {
                 *slot = Some(Instant::now());
             }
@@ -402,8 +429,9 @@ fn apply(app: &AppHandle, decision: CloseDecision) {
             }
             set_presence(app, WindowPresence::Tray);
             tauri::async_runtime::spawn(crate::commands::web_window::close_for_tray(app.clone()));
-            if let Err(error) = window.hide() {
-                tracing::warn!(%error, "hide main window");
+            match window.hide() {
+                Ok(()) => reclaim_tray_cache(app, epoch),
+                Err(error) => tracing::warn!(%error, "hide main window"),
             }
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -425,6 +453,34 @@ fn apply(app: &AppHandle, decision: CloseDecision) {
     }
 }
 
+fn reclaim_tray_cache(app: &AppHandle, epoch: u64) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(TRAY_CACHE_IDLE).await;
+        if !handle.state::<Tray>().hidden_in_epoch(epoch) {
+            return;
+        }
+        let Some(state) = handle.try_state::<AppState>() else {
+            return;
+        };
+        let path = state.db_path.clone();
+        match rrss_app::execution::blocking(move || {
+            let tray = handle.state::<Tray>();
+            rrss_core::db::pool::reclaim_idle_cache(&path, TRAY_CACHE_IDLE, || {
+                tray.hidden_in_epoch(epoch)
+            })
+        })
+        .await
+        {
+            Ok(Ok(count)) => tracing::debug!(count, "reclaimed idle database page caches"),
+            Ok(Err(error)) => {
+                tracing::warn!(error = %rrss_core::logsafe::error(&error), "reclaim idle database page cache");
+            }
+            Err(error) => tracing::warn!(%error, "idle database page cache worker failed"),
+        }
+    });
+}
+
 /// 托盘「立即刷新」：后台抓取一次，不打开窗口。
 fn refresh_now(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
@@ -436,4 +492,37 @@ fn refresh_now(app: &AppHandle) {
             tracing::warn!(error = %error, "tray refresh failed to start");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rapid_restore_and_rehide_invalidate_the_previous_cache_pass() {
+        let tray = Tray::new(CloseAction::Tray);
+        assert!(!tray.hidden_in_epoch(0));
+        let first = tray.begin_hide();
+        assert!(tray.hidden_in_epoch(first));
+        assert!(tray.restore_visibility());
+        assert!(!tray.hidden_in_epoch(first));
+
+        let second = tray.begin_hide();
+        assert!(tray.hidden_in_epoch(second));
+        assert!(!tray.hidden_in_epoch(first));
+        assert!(tray.begin_quit());
+        assert!(tray.is_hidden());
+        assert!(!tray.hidden_in_epoch(second));
+        assert!(!tray.begin_quit());
+    }
+
+    #[test]
+    fn native_exit_cancels_cache_reclaim_without_restoring_the_window() {
+        let tray = Tray::new(CloseAction::Tray);
+        let epoch = tray.begin_hide();
+        assert!(tray.hidden_in_epoch(epoch));
+        tray.stop_cache_reclaim();
+        assert!(tray.is_hidden());
+        assert!(!tray.hidden_in_epoch(epoch));
+    }
 }

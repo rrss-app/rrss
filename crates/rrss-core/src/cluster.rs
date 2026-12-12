@@ -700,8 +700,10 @@ mod tests {
         let (_dir, conn) = open_temp();
         let now = now_ms();
         seed_similar_clusters(&conn, &[2, 1, 3, 1]);
-        conn.execute("UPDATE articles SET content_html='<p>A substantial synthetic report about a public library opening and its reading rooms.</p>',
-            title='library opening event',published_at=?1,created_at=?1", [now]).unwrap();
+        let body = "<p>A substantial synthetic report about a public library opening and its reading rooms.</p>"
+            .repeat(2048);
+        conn.execute("UPDATE articles SET content_html=?1,
+            title='library opening event',published_at=?2,created_at=?2", params![body, now]).unwrap();
         conn.execute("UPDATE articles SET canonical_url='https://cluster.example/shared' WHERE id IN (1001,1003)", []).unwrap();
         conn.execute("UPDATE articles SET feed_id=(SELECT feed_id FROM articles WHERE id=1001),canonical_url='https://cluster.example/different' WHERE id=1004", []).unwrap();
         conn.execute(

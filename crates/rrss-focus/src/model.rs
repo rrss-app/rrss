@@ -47,6 +47,133 @@ pub struct Model {
     cluster_feeds: BTreeMap<i64, Vec<i64>>,
 }
 
+// Bind one sorted set per query. Keep separate SQL for a full scan so the
+// scoped form can seek by primary key without an OR on the scope parameter.
+fn id_json(ids: Option<&BTreeSet<i64>>) -> Result<Option<String>> {
+    ids.map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| rrss_core::Error::Parse(e.to_string()))
+}
+
+fn load_articles(
+    conn: &Connection,
+    before: i64,
+    ids: Option<&BTreeSet<i64>>,
+) -> Result<BTreeMap<i64, Article>> {
+    #[cfg(feature = "rank-perf")]
+    let _feature_timer = crate::perf::timer(|s| &mut s.feature_ns);
+    let ids = id_json(ids)?;
+    let mut sql = String::from("SELECT id,feed_id,author,COALESCE(title,''),canonical_url,published_at,cluster_id,created_at
+        FROM articles WHERE expires_at IS NULL AND created_at<?2");
+    if ids.is_some() {
+        sql.push_str(" AND id IN (SELECT value FROM json_each(?1))");
+    }
+    let mut stmt = conn.prepare(&sql)?;
+    // Bulk construction keeps the full-library tree densely packed.
+    let mut articles: BTreeMap<_, _> = stmt
+        .query_map(rusqlite::params![ids, before], read_article)?
+        .filter_map(std::result::Result::ok)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .collect();
+    let sql = if ids.is_some() {
+        "SELECT article_id,tag FROM article_tags WHERE article_id IN (SELECT value FROM json_each(?1))
+         ORDER BY article_id,tag"
+    } else {
+        "SELECT t.article_id,t.tag FROM article_tags t JOIN articles a ON a.id=t.article_id
+         WHERE a.expires_at IS NULL AND a.created_at<?2 ORDER BY t.article_id,t.tag"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let mut tags = if ids.is_some() {
+        stmt.query([&ids])?
+    } else {
+        stmt.query(rusqlite::params![ids, before])?
+    };
+    while let Some(row) = tags.next()? {
+        if let (Ok(id), Ok(tag)) = (row.get::<_, i64>(0), row.get::<_, String>(1))
+            && let Some(article) = articles.get_mut(&id)
+        {
+            #[cfg(feature = "rank-perf")]
+            crate::perf::record(|s| {
+                s.tags += 1;
+                s.extraction_calls += 1;
+            });
+            article.chips.extend(extract_features_with_bigrams(
+                None,
+                &[tag],
+                "",
+                None,
+                None,
+                true,
+            ));
+        }
+    }
+    Ok(articles)
+}
+
+fn read_article(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, Article)> {
+    let author: Option<&str> = r.get_ref(2)?.as_str_or_null()?;
+    let title: String = r.get(3)?;
+    let url: Option<&str> = r.get_ref(4)?.as_str_or_null()?;
+    #[cfg(feature = "rank-perf")]
+    crate::perf::record(|s| {
+        s.articles += 1;
+        s.extraction_calls += 1;
+    });
+    Ok((
+        r.get(0)?,
+        Article {
+            feed: r.get(1)?,
+            chips: extract_features_with_bigrams(author, &[], &title, url, None, true),
+            title,
+            published: r.get(5)?,
+            cluster: r.get(6)?,
+            created: r.get(7)?,
+        },
+    ))
+}
+
+fn load_cluster_feeds(
+    conn: &Connection,
+    before: i64,
+    clusters: Option<&BTreeSet<i64>>,
+) -> Result<BTreeMap<i64, Vec<i64>>> {
+    let mut feeds = BTreeMap::<i64, Vec<i64>>::new();
+    if clusters.is_some_and(BTreeSet::is_empty) {
+        return Ok(feeds);
+    }
+    let mut sql = String::from(
+        "SELECT cluster_id,feed_id FROM articles WHERE expires_at IS NULL AND cluster_id IS NOT NULL AND created_at<?2",
+    );
+    if clusters.is_some() {
+        sql.push_str(" AND cluster_id IN (SELECT value FROM json_each(?1))");
+    }
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params![id_json(clusters)?, before])?;
+    while let Some(row) = rows.next()? {
+        if let (Ok(cluster), Ok(feed)) = (row.get::<_, i64>(0), row.get::<_, i64>(1)) {
+            feeds.entry(cluster).or_default().push(feed);
+        }
+    }
+    Ok(feeds)
+}
+
+fn load_vectors(
+    conn: &Connection,
+    enabled: bool,
+    ids: Option<&[i64]>,
+) -> Result<BTreeMap<i64, Vec<f32>>> {
+    if !enabled {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "rank-perf")]
+    let _timer = crate::perf::timer(|s| &mut s.vector_ns);
+    let vectors = rrss_core::rag::normalized_title_vectors(conn, ids)?;
+    #[cfg(feature = "rank-perf")]
+    crate::perf::record(|s| s.vectors += vectors.len());
+    Ok(vectors)
+}
+
 impl Model {
     pub fn load(conn: &Connection, before: i64) -> Result<Self> {
         Self::load_with_affinity(conn, before, true, None)
@@ -74,62 +201,21 @@ impl Model {
         scope: Option<&[i64]>,
         fitted_enabled: bool,
     ) -> Result<Self> {
+        Self::load_cached(conn, before, enabled, scope, fitted_enabled, None)
+    }
+
+    pub(super) fn load_cached(
+        conn: &Connection,
+        before: i64,
+        enabled: bool,
+        scope: Option<&[i64]>,
+        fitted_enabled: bool,
+        cache: Option<&mut affinity::ClusterCache>,
+    ) -> Result<Self> {
         // From the requested model, not the stored setting: a switch computes its
         // scores before it writes the setting. Too little data falls back to the
         // exact manual model; the Focus pool still applies the shelf life.
         let policy = freshness::policy(fitted_enabled);
-        let mut articles: BTreeMap<i64, Article> = rows(
-            conn,
-            "SELECT id,feed_id,author,COALESCE(title,''),canonical_url,published_at,cluster_id,created_at
-             FROM articles WHERE expires_at IS NULL AND created_at<?2",
-            0,
-            before,
-            |r| {
-                let author: Option<String> = r.get(2)?;
-                let title: String = r.get(3)?;
-                let url: Option<String> = r.get(4)?;
-                Ok((
-                    r.get(0)?,
-                    Article {
-                        feed: r.get(1)?,
-                        chips: extract_features_with_bigrams(
-                            author.as_deref(),
-                            &[],
-                            &title,
-                            url.as_deref(),
-                            None,
-                            true,
-                        ),
-                        title,
-                        published: r.get(5)?,
-                        cluster: r.get(6)?,
-                        created: r.get(7)?,
-                    },
-                ))
-            },
-        )?
-        .into_iter()
-        .collect();
-        // 一次查询所有候选文章标签，避免按篇执行数万次 SQL。
-        for (id, tag) in rows(
-            conn,
-            "SELECT t.article_id,t.tag FROM article_tags t JOIN articles a ON a.id=t.article_id
-             WHERE a.expires_at IS NULL AND a.created_at<?2 ORDER BY t.article_id,t.tag",
-            0,
-            before,
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-        )? {
-            if let Some(article) = articles.get_mut(&id) {
-                article.chips.extend(extract_features_with_bigrams(
-                    None,
-                    &[tag],
-                    "",
-                    None,
-                    None,
-                    true,
-                ));
-            }
-        }
         let start = if fitted_enabled {
             i64::MIN
         } else {
@@ -177,71 +263,6 @@ impl Model {
         if fitted_enabled {
             fitted::add_skips(&mut votes, &exposures, &sessions, &training_events);
         }
-        let wanted = scope.map(|ids| {
-            ids.iter()
-                .copied()
-                .chain(votes.iter().map(|v| v.article_id))
-                .chain(
-                    exposures
-                        .iter()
-                        .filter(|_| fitted_enabled)
-                        .map(|(e, _)| e.article_id),
-                )
-                .chain(
-                    sessions
-                        .iter()
-                        .filter(|_| fitted_enabled)
-                        .map(|s| s.article_id),
-                )
-                .chain(
-                    training_events
-                        .iter()
-                        .filter(|_| fitted_enabled)
-                        .map(|e| e.article_id),
-                )
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()
-        });
-        let vectors = if enabled {
-            rrss_core::rag::normalized_title_vectors(conn, wanted.as_deref())?
-        } else {
-            BTreeMap::new()
-        };
-        let (fitted, subscribed) = if fitted_enabled {
-            let subscribed: BTreeMap<i64, i64> = rows(
-                conn,
-                "SELECT id,created_at FROM feeds WHERE created_at>=?1 AND created_at<?2",
-                before - fitted::SUBSCRIPTION_WINDOW,
-                before,
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?
-            .into_iter()
-            .collect();
-            let fit = fitted::train(
-                &articles,
-                &vectors,
-                &exposures,
-                &sessions,
-                &training_events,
-                &subscribed,
-                before,
-                policy,
-            );
-            if fit.is_none() {
-                return Self::load_with_fitted(conn, before, enabled, scope, false);
-            }
-            (fit, subscribed)
-        } else {
-            (None, BTreeMap::new())
-        };
-        let (feature_profile, affinity, recent_affinity) =
-            fitted::profiles(&articles, &vectors, &votes, before);
-        let space_id = if enabled && !vectors.is_empty() {
-            rrss_core::vector_space::active(conn)?.map(|space| space.id)
-        } else {
-            None
-        };
         // Do not infer entry point from the frontend's launch-wide exposure map.
         // Old sessions without a valid link remain useful for topic learning only.
         let contexts: BTreeMap<(i64, i64), Option<i64>> = rows(conn,
@@ -280,6 +301,93 @@ impl Model {
             .cloned()
             .collect();
         let source_votes = labels::evidence(&source_events, &source_sessions, &[], 0);
+        let wanted = scope.map(|ids| {
+            ids.iter()
+                .copied()
+                .chain(votes.iter().map(|v| v.article_id))
+                .chain(
+                    exposures
+                        .iter()
+                        .filter(|_| fitted_enabled)
+                        .map(|(e, _)| e.article_id),
+                )
+                .chain(
+                    sessions
+                        .iter()
+                        .filter(|_| fitted_enabled)
+                        .map(|s| s.article_id),
+                )
+                .chain(
+                    training_events
+                        .iter()
+                        .filter(|_| fitted_enabled)
+                        .map(|e| e.article_id),
+                )
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        });
+        // A manual profile needs every vote, including source-only evidence.
+        // Fitted training and shelf rates also depend on publication history.
+        let scoped = !fitted_enabled && policy == freshness::Policy::Legacy && scope.is_some();
+        let feature_ids = wanted.as_ref().filter(|_| scoped).map(|ids| {
+            ids.iter()
+                .copied()
+                .chain(source_votes.iter().map(|v| v.article_id))
+                .collect::<BTreeSet<_>>()
+        });
+        let articles = load_articles(conn, before, feature_ids.as_ref())?;
+        let vectors = load_vectors(conn, enabled, wanted.as_deref())?;
+        #[cfg(feature = "rank-perf")]
+        let training_timer = crate::perf::timer(|s| &mut s.training_ns);
+        let (fitted, subscribed) = if fitted_enabled {
+            let subscribed: BTreeMap<i64, i64> = rows(
+                conn,
+                "SELECT id,created_at FROM feeds WHERE created_at>=?1 AND created_at<?2",
+                before - fitted::SUBSCRIPTION_WINDOW,
+                before,
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .into_iter()
+            .collect();
+            let fit = fitted::train(
+                &articles,
+                &vectors,
+                &exposures,
+                &sessions,
+                &training_events,
+                &subscribed,
+                before,
+                policy,
+            );
+            #[cfg(feature = "rank-perf")]
+            crate::perf::record(|s| {
+                if fit.is_some() {
+                    s.fits += 1
+                } else {
+                    s.fallbacks += 1
+                }
+            });
+            if fit.is_none() {
+                #[cfg(feature = "rank-perf")]
+                drop(training_timer);
+                // Release the full training set before building the manual fallback.
+                drop((articles, vectors));
+                return Self::load_with_fitted(conn, before, enabled, scope, false);
+            }
+            (fit, subscribed)
+        } else {
+            (None, BTreeMap::new())
+        };
+        let (feature_profile, affinity, recent_affinity) =
+            fitted::profiles(&articles, &vectors, &votes, before, cache);
+        #[cfg(feature = "rank-perf")]
+        drop(training_timer);
+        let space_id = if enabled && !vectors.is_empty() {
+            rrss_core::vector_space::active(conn)?.map(|space| space.id)
+        } else {
+            None
+        };
         let focus_exposure_ids: BTreeSet<i64> = exposures.iter().map(|(e, _)| e.id).collect();
         let source_feedback: Vec<_> = source_votes
             .iter()
@@ -300,16 +408,14 @@ impl Model {
             })
             .collect();
         let sources = source::learn(&exposures, &source_feedback, before);
-        let mut cluster_feeds = BTreeMap::<i64, Vec<i64>>::new();
-        for (cluster, feed) in rows(
-            conn,
-            "SELECT cluster_id,feed_id FROM articles WHERE expires_at IS NULL AND cluster_id IS NOT NULL AND created_at<?2",
-            0,
-            before,
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )? {
-            cluster_feeds.entry(cluster).or_default().push(feed);
-        }
+        // Include every member of each candidate cluster, even if its text
+        // was not needed for training. Repeated feed IDs are intentional.
+        let clusters = scope.filter(|_| scoped).map(|ids| {
+            ids.iter()
+                .filter_map(|id| articles.get(id)?.cluster)
+                .collect::<BTreeSet<_>>()
+        });
+        let cluster_feeds = load_cluster_feeds(conn, before, clusters.as_ref())?;
         // Per-feed publishing rhythm, a fitted-only feature.
         let half_lives = if fitted_enabled {
             fitted::intervals(&articles, before)
@@ -378,18 +484,89 @@ impl Model {
         switches: Switches,
     ) -> Option<(combine::Boost, Option<super::topics::Evidence>)> {
         let article = self.articles.get(&id)?;
-        Some(self.boost_record(
+        Some(self.rank_loaded(id, article, at, switches))
+    }
+
+    fn rank_loaded(
+        &self,
+        id: i64,
+        article: &Article,
+        at: i64,
+        switches: Switches,
+    ) -> (combine::Boost, Option<super::topics::Evidence>) {
+        #[cfg(feature = "rank-perf")]
+        let _timer = crate::perf::timer(|s| &mut s.scoring_ns);
+        self.boost_record(
             (id, article.feed),
             &article.chips,
             article.cluster,
             article.published,
             at,
             switches,
-        ))
+        )
     }
 
-    pub(crate) fn article_ids(&self) -> impl Iterator<Item = i64> + '_ {
-        self.articles.keys().copied()
+    // Full refreshes start with the training dependencies only. Keep all
+    // representative titles alive for explanations across batch boundaries.
+    // Fitted and shelf models already own the full publication history.
+    pub(super) fn score_library(
+        mut self,
+        conn: &Connection,
+        max: i64,
+        on: Switches,
+        now: i64,
+        mut visit: impl FnMut(i64, combine::Boost, Option<super::topics::Evidence>) -> Result<()>,
+    ) -> Result<()> {
+        const BATCH: usize = 1600;
+        let before = self.fitted_before;
+        let scoped = self.fitted.is_none() && self.policy == freshness::Policy::Legacy;
+        let mut stmt = conn.prepare(
+            "SELECT id FROM articles WHERE expires_at IS NULL
+            AND created_at<?1 AND id<=?2 ORDER BY id",
+        )?;
+        let mut rows = stmt.query([before, max])?;
+        let mut ids = Vec::with_capacity(BATCH);
+        // The learned profiles own their centers. Scoring only needs the
+        // current candidates' vectors, even with the fitted scorer.
+        self.vectors.clear();
+        if scoped {
+            // A cluster may span many batches. Read the narrow membership
+            // projection once to avoid rescanning a large cluster per batch.
+            self.cluster_feeds = load_cluster_feeds(conn, before, None)?;
+        }
+        loop {
+            ids.clear();
+            while ids.len() < BATCH {
+                let Some(row) = rows.next()? else {
+                    break;
+                };
+                ids.push(row.get::<_, i64>(0)?);
+            }
+            if ids.is_empty() {
+                break;
+            }
+            let mut batch = BTreeMap::new();
+            if scoped {
+                let missing = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| !self.articles.contains_key(id))
+                    .collect();
+                batch = load_articles(conn, before, Some(&missing))?;
+            }
+            self.vectors = load_vectors(conn, on.affinity, Some(&ids))?;
+            for id in &ids {
+                if let Some(article) = batch.get(id).or_else(|| self.articles.get(id)) {
+                    let (boost, topics) = self.rank_loaded(*id, article, now, on);
+                    visit(*id, boost, topics)?;
+                }
+            }
+            self.vectors.clear();
+            if ids.len() < BATCH {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Evaluation only: unrounded points per component in switch order
@@ -616,6 +793,65 @@ mod tests {
     }
 
     #[test]
+    fn batched_scores_match_eager_model_across_boundaries_and_fitted_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rrss_core::db::open_at(&dir.path().join("batched.db")).unwrap();
+        let tx = rrss_core::db::write_transaction(&conn).unwrap();
+        tx.execute_batch("INSERT INTO feeds(id,url,created_at) VALUES(1,'https://one.example/feed',0),(2,'https://two.example/feed',0);
+            INSERT INTO vector_spaces(id,base_url,model,dims,prefix_version,normalized,state,created_at)
+            VALUES(1,'','fixture',2,1,0,'active',0);").unwrap();
+        for id in 1..=3210 {
+            affinity_article(
+                &tx,
+                id,
+                &format!("Wind energy report {id}"),
+                ("fixture", 1),
+                if id % 3 == 0 { &[1., 0.] } else { &[0., 1.] },
+                (id <= 100 || id == 3208).then_some(if id % 5 == 0 { "down" } else { "up" }),
+            );
+        }
+        tx.execute_batch(
+            "UPDATE articles SET cluster_id=7 WHERE id IN (1,1601,3208);
+          UPDATE articles SET expires_at=5 WHERE id=3;
+          UPDATE articles SET created_at=11 WHERE id=3209;
+          INSERT INTO article_tags(article_id,tag) VALUES(1,'wave'),(1601,'solar'),(3208,'wave');
+          DELETE FROM chunks WHERE article_id IN (2,1602,3210);",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        for (fitted, two_feeds) in [(false, false), (true, false), (true, true)] {
+            if two_feeds {
+                conn.execute("UPDATE articles SET feed_id=2 WHERE id%2=0", [])
+                    .unwrap();
+            }
+            let eager = Model::load_with_fitted(&conn, 11, true, None, fitted).unwrap();
+            assert_eq!(eager.fitted.is_some(), two_feeds);
+            let scoped = Model::load_with_fitted(&conn, 11, true, Some(&[]), fitted).unwrap();
+            assert_eq!(scoped.fitted.is_some(), two_feeds);
+            let mut seen = Vec::new();
+            scoped
+                .score_library(&conn, 3210, Switches::ALL, 10, |id, boost, topics| {
+                    let (expected, evidence) = eager.article_rank(id, 10, Switches::ALL).unwrap();
+                    assert_eq!(
+                        boost.raw_score.to_bits(),
+                        expected.raw_score.to_bits(),
+                        "article {id}"
+                    );
+                    assert_eq!(boost.score, expected.score, "article {id}");
+                    assert_eq!(
+                        crate::cache::encode(&boost.reasons, topics)?,
+                        crate::cache::encode(&expected.reasons, evidence)?,
+                        "article {id}"
+                    );
+                    seen.push(id);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(seen, eager.articles.keys().copied().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn default_learning_score_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let conn = rrss_core::db::open_at(&dir.path().join("snapshot.db")).unwrap();
@@ -687,6 +923,10 @@ mod tests {
         let expected: BTreeSet<_> = (1..=20).chain(ids.iter().copied()).collect();
         assert_eq!(
             scoped.vectors.keys().copied().collect::<BTreeSet<_>>(),
+            expected
+        );
+        assert_eq!(
+            scoped.articles.keys().copied().collect::<BTreeSet<_>>(),
             expected
         );
         assert_eq!(Model::load(&conn, 3).unwrap().vectors.len(), 600);
@@ -772,6 +1012,54 @@ mod tests {
         )
         .unwrap();
         assert_eq!(boost(11).score, 0); // 只有候选向量，历史正反馈不足。
+    }
+
+    #[test]
+    fn scoped_text_keeps_training_tags_and_all_eligible_cluster_members() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rrss_core::db::open_at(&dir.path().join("scope.db")).unwrap();
+        conn.execute_batch("INSERT INTO feeds(id,url,created_at) VALUES
+            (1,'https://one.example/feed',0),(2,'https://two.example/feed',0),(3,'https://three.example/feed',0);
+            INSERT INTO articles(id,feed_id,title,cluster_id,created_at,expires_at) VALUES
+            (1,1,'shared topic',8,1,NULL),(2,2,'member',8,1,NULL),(3,2,'member',8,1,NULL),
+            (4,3,'temporary',8,1,40),(5,3,'future',8,10,NULL),(6,1,'shared topic',9,1,NULL),
+            (7,1,'revoked',9,1,NULL),(8,1,'unrelated',10,1,NULL);
+            INSERT INTO article_tags(article_id,tag) VALUES(1,'topic'),(1,' topic'),(1,'shared'),(6,'shared');
+            INSERT INTO article_events(article_id,kind,at) VALUES(6,'up',2),(7,'star',2),(7,'unstar',3),(8,'down',10);
+            INSERT INTO exposures(article_id,surface,position,score,interest_boost,rank_score,variant,session_id,shown_at)
+                VALUES(8,'focus',0,0,0,0,'baseline','sample',4);").unwrap();
+        let full = Model::load_with_affinity(&conn, 10, false, None).unwrap();
+        let targets = [1, 1, 4, 5, 999];
+        let scoped = Model::load_with_affinity(&conn, 10, false, Some(&targets)).unwrap();
+        assert_eq!(scoped.articles.keys().copied().collect::<Vec<_>>(), [1, 6]);
+        assert_eq!(scoped.articles[&1].chips, full.articles[&1].chips);
+        assert_eq!(scoped.articles[&6].chips, full.articles[&6].chips);
+        assert_eq!(scoped.sources, full.sources);
+        assert_eq!(scoped.cluster_feeds[&8], full.cluster_feeds[&8]);
+        assert_eq!(scoped.cluster_feeds[&8].len(), 3);
+        assert_eq!(scoped.cluster_feeds.len(), 1);
+        let score = |m: &Model| {
+            let (boost, topics) = m.article_rank(1, 9, Switches::ALL).unwrap();
+            (
+                boost.score,
+                boost.raw_score.to_bits(),
+                crate::cache::encode(&boost.reasons, topics).unwrap(),
+            )
+        };
+        assert_eq!(score(&scoped), score(&full));
+        let fallback = Model::load_with_fitted(&conn, 10, false, Some(&targets), true).unwrap();
+        assert!(fallback.fitted.is_none());
+        assert_eq!(score(&fallback), score(&full));
+        crate::tuning::with(
+            crate::Tuning {
+                freshness: Some(freshness::Policy::Shelf { quadratic: true }),
+                ..crate::Tuning::DEFAULT
+            },
+            || {
+                let shelf = Model::load_with_affinity(&conn, 10, false, Some(&targets)).unwrap();
+                assert_eq!(shelf.articles.len(), full.articles.len());
+            },
+        );
     }
 
     #[test]

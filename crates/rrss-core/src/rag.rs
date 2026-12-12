@@ -826,6 +826,20 @@ pub fn title_embedding(conn: &Connection, article_id: i64) -> Result<Option<Vec<
     Ok(blob.as_deref().and_then(le_to_f32s))
 }
 
+// Drive the join from the requested articles. A second IN over every live
+// article would materialize the full library for each batch of 400.
+fn scoped_title_vectors_sql(count: usize) -> String {
+    let placeholders = std::iter::repeat_n("?", count)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "SELECT c.article_id,c.ordinal,c.embedding FROM articles a
+        CROSS JOIN chunks c ON c.article_id=a.id
+        WHERE c.space_id=?1 AND c.kind='title_summary' AND c.embedding IS NOT NULL
+        AND a.expires_at IS NULL AND a.id IN ({placeholders})"
+    )
+}
+
 /// 严格标题向量：按 ordinal 取首个合法向量，不使用正文回退。
 pub fn normalized_title_vectors(
     conn: &Connection,
@@ -843,11 +857,7 @@ pub fn normalized_title_vectors(
             .unwrap_or_else(|| vec![&[]]);
         for batch in batches {
             let query = if wanted.is_some() {
-                // 只拼接占位符；空间与文章 id 始终参数绑定。
-                let placeholders = std::iter::repeat_n("?", batch.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                format!("{sql} AND article_id IN ({placeholders})")
+                scoped_title_vectors_sql(batch.len())
             } else {
                 sql.to_owned()
             };
@@ -984,6 +994,52 @@ mod tests {
             hash: guid.into(),
             tags: vec![],
         }
+    }
+
+    #[test]
+    fn scoped_title_vectors_seek_articles_and_chunks() {
+        let (_dir, conn) = open_temp();
+        let sql = format!("EXPLAIN QUERY PLAN {}", scoped_title_vectors_sql(400));
+        let plan = conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map(rusqlite::params_from_iter(1..=401), |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" ");
+        assert!(
+            plan.contains("SEARCH a USING INTEGER PRIMARY KEY"),
+            "{plan}"
+        );
+        assert!(plan.contains("idx_chunks_article_space_kind"), "{plan}");
+        assert!(!plan.contains("SCAN articles"), "{plan}");
+        let feed = seed_feed(&conn);
+        let space = crate::vector_space::active(&conn).unwrap().unwrap();
+        for id in [1, 2, 3] {
+            conn.execute(
+                "INSERT INTO articles(id,feed_id,created_at,expires_at) VALUES(?1,?2,0,?3)",
+                params![id, feed, (id == 2).then_some(10)],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO chunks(article_id,ordinal,kind,text,embedding,space_id)
+             VALUES(?1,0,'title_summary','x',x'00',?2),(?1,1,'title_summary','y',?3,?2)",
+                params![id, space.id, f32s_to_le(&[1., 0., 0.])],
+            )
+            .unwrap();
+        }
+        let all = normalized_title_vectors(&conn, None).unwrap();
+        let scoped = normalized_title_vectors(&conn, Some(&[1, 1, 2, 404])).unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[&1], all[&1]);
+        assert!(
+            normalized_title_vectors(&conn, Some(&[]))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

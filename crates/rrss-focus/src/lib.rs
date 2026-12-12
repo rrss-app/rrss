@@ -26,3 +26,7 @@ pub use tuning::Tuning;
 pub use page::{
     FOCUS_PAGE_SIZE, list_focus, list_focus_page, list_focus_stream, list_preload_article_ids,
 };
+
+#[cfg(feature = "rank-perf")]
+#[doc(hidden)]
+pub mod perf;

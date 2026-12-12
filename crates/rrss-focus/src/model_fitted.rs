@@ -57,6 +57,7 @@ pub(super) fn profiles(
     vectors: &BTreeMap<i64, Vec<f32>>,
     votes: &[labels::Evidence],
     before: i64,
+    cache: Option<&mut affinity::ClusterCache>,
 ) -> (Profile, affinity::Profile, affinity::Profile) {
     let weighted = evidence::weight(
         &votes
@@ -77,7 +78,7 @@ pub(super) fn profiles(
         .filter(|v| vectors.contains_key(&v.article_id))
         .copied()
         .collect();
-    let vector_profile = |recent| {
+    let vector_profile = |recent, slot: Option<&mut affinity::ClusterPair>| {
         let feedback: Vec<_> = vector_weights
             .iter()
             .map(|v| affinity::Feedback {
@@ -86,12 +87,16 @@ pub(super) fn profiles(
                 weight: if recent { v.recent } else { v.long },
             })
             .collect();
-        affinity::Profile::learn_temporal(&feedback, &vector_weights, recent)
+        affinity::Profile::learn_cached(&feedback, &vector_weights, recent, slot)
+    };
+    let (long, recent) = match cache {
+        Some(cache) => (Some(&mut cache.long), Some(&mut cache.recent)),
+        None => (None, None),
     };
     (
         Profile::learn_weighted_with_feeds(&feedback),
-        vector_profile(false),
-        vector_profile(true),
+        vector_profile(false, long),
+        vector_profile(true, recent),
     )
 }
 
@@ -175,7 +180,7 @@ pub(super) fn train(
                 .cloned()
                 .collect();
             add_skips(&mut votes, &exposures, &sessions, &events);
-            let p = profiles(articles, vectors, &votes, week);
+            let p = profiles(articles, vectors, &votes, week, None);
             (p, sources)
         });
     }

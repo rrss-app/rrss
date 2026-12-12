@@ -71,17 +71,25 @@ pub(super) fn members(
     let mut newest = conn.prepare(&format!(
         "{select} ORDER BY {DATE_SQL} DESC,a.id DESC LIMIT {PER_FEED_NEWEST}"
     ))?;
-    // This lane sorts only cached rule/interest scores in the date-index range;
-    // it never probes learning scores or exposures over the historical library.
+    // A positive member score requires a positive component, even when interest
+    // is disabled. Match the partial index, then check the exact switched score.
+    let positive = format!("MAX(a.score,a.interest_boost)>0 AND {member_score}>0");
     let mut quality = conn.prepare(&format!(
-        "{select} AND {member_score}>0 ORDER BY {member_score} DESC,{DATE_SQL} DESC,a.id DESC
+        "{select} AND {positive} ORDER BY {member_score} DESC,{DATE_SQL} DESC,a.id DESC
          LIMIT {PER_FEED_QUALITY}"
     ))?;
-    let mut recovery = conn.prepare(&format!(
+    let recovery = format!(
         "SELECT a.id,{member_score},{DATE_SQL} FROM articles a
          WHERE a.feed_id=?{feed} AND {DATE_SQL}>=?{since} AND {DATE_SQL}<?{until}
-         AND a.created_at<=?{now_index} AND a.read=0 AND {member_score}>=0 AND {eligible}
-         ORDER BY {member_score} DESC,{DATE_SQL} DESC,a.id DESC LIMIT {PER_FEED_RECOVERY_SEEDS}"
+         AND a.created_at<=?{now_index} AND a.read=0 AND {eligible}"
+    );
+    let mut preferred = conn.prepare(&format!(
+        "{recovery} AND {positive} ORDER BY {member_score} DESC,{DATE_SQL} DESC,a.id DESC
+         LIMIT {PER_FEED_RECOVERY_SEEDS}"
+    ))?;
+    let mut neutral = conn.prepare(&format!(
+        "{recovery} AND {member_score}=0 ORDER BY {DATE_SQL} DESC,a.id DESC
+         LIMIT {PER_FEED_RECOVERY_SEEDS}"
     ))?;
     // Include hidden/read/expired rows: filtering a busy feed is not dormancy.
     let mut recent_exists = conn.prepare(&format!(
@@ -157,20 +165,21 @@ pub(super) fn members(
         }
         args[start] = now - RECOVERY_DAYS * DAY;
         args[start + 1] = now - RECENT_DAYS * DAY;
-        let rows = recovery.query_map(params_from_iter(args.iter()), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
-        for (depth, row) in rows.enumerate() {
-            let (id, score, at) = row?;
-            retain(
-                &mut recovery_heap,
-                (Reverse(depth), score, at, id, feed_id),
-                RECOVERY_SEEDS,
-            );
+        // Zero scores follow every positive score, in date/id order. Stop at
+        // the shared limit so a long neutral archive needs no full sort.
+        let mut depth = 0;
+        for stmt in [&mut preferred, &mut neutral] {
+            let mut rows = stmt.query(params_from_iter(args.iter()))?;
+            while depth < PER_FEED_RECOVERY_SEEDS {
+                let Some(row) = rows.next()? else { break };
+                let (id, score, at) = (row.get(0)?, row.get(1)?, row.get(2)?);
+                retain(
+                    &mut recovery_heap,
+                    (Reverse(depth), score, at, id, feed_id),
+                    RECOVERY_SEEDS,
+                );
+                depth += 1;
+            }
         }
         args[start] = now - RECENT_DAYS * DAY;
         args[start + 1] = now;

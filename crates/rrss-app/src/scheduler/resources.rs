@@ -9,6 +9,7 @@ use rrss_core::db::{metrics::Timing, pool::BACKGROUND_CONNECTIONS};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore, watch};
 
 use super::model_capacity::Capacity;
+pub(super) use rrss_core::db::pool::database_key;
 
 // Database permits, write serialization and endpoint limits span a same-file restart.
 // Outstanding callbacks and shutdown accounting belong to the run that admitted them.
@@ -21,36 +22,19 @@ struct Entry {
     claimed: bool,
 }
 
-// Jobs may acquire resources before SQLite creates a new file. Resolve its
-// parent in that case so its key still matches after creation.
-pub(super) fn database_key(path: &Path) -> PathBuf {
-    if let Ok(key) = path.canonicalize() {
-        return key;
-    }
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    match (
-        absolute.parent().and_then(|p| p.canonicalize().ok()),
-        absolute.file_name(),
-    ) {
-        (Some(parent), Some(name)) => parent.join(name),
-        _ => absolute,
-    }
-}
-
-fn with_entry<T>(path: &Path, f: impl FnOnce(&Path, &mut Entry) -> T) -> T {
+fn with_entry<T>(key: &Path, f: impl FnOnce(&mut Entry) -> T) -> T {
     static DATABASES: OnceLock<Mutex<HashMap<PathBuf, Entry>>> = OnceLock::new();
     let databases = DATABASES.get_or_init(Mutex::default);
-    if let Some(entry) = databases.lock().unwrap().get_mut(path) {
-        return f(path, entry);
-    }
-    let key = database_key(path);
     let mut databases = databases.lock().unwrap();
+    if let Some(entry) = databases.get_mut(key) {
+        return f(entry);
+    }
     databases.retain(|_, entry| {
         entry.admission.strong_count() > 0
             || entry.models.strong_count() > 0
             || entry.rank_turn.strong_count() > 0
     });
-    f(&key, databases.entry(key.clone()).or_default())
+    f(databases.entry(key.to_owned()).or_default())
 }
 
 fn get_or_create<T>(slot: &mut Weak<T>, create: impl FnOnce() -> T) -> Arc<T> {
@@ -63,13 +47,12 @@ fn get_or_create<T>(slot: &mut Weak<T>, create: impl FnOnce() -> T) -> Arc<T> {
 }
 
 pub(super) fn model_capacity(path: &Path) -> Arc<Capacity> {
-    with_entry(path, |_, entry| {
+    with_entry(&database_key(path), |entry| {
         get_or_create(&mut entry.models, Capacity::default)
     })
 }
 
 pub(crate) struct BackgroundWork {
-    path: PathBuf,
     key: PathBuf,
     pub(crate) db: Arc<DatabaseAdmission>,
     pub(crate) rank: crate::jobs::rank::Batches,
@@ -78,12 +61,11 @@ pub(crate) struct BackgroundWork {
 }
 
 impl Entry {
-    fn work(&mut self, key: &Path, path: &Path) -> Arc<BackgroundWork> {
+    fn work(&mut self, key: &Path) -> Arc<BackgroundWork> {
         get_or_create(&mut self.work, || {
             self.claimed = false;
             BackgroundWork {
                 key: key.to_owned(),
-                path: path.to_owned(),
                 db: get_or_create(&mut self.admission, DatabaseAdmission::default),
                 // Pending IDs/results belong to this run. A preceding run's
                 // submitted rank worker still excludes a new one until it exits.
@@ -122,23 +104,21 @@ pub(crate) struct DatabaseAdmission {
 
 impl BackgroundWork {
     pub(crate) fn for_database(path: &Path) -> Arc<Self> {
-        if let Ok(Some(work)) = RUN_WORK.try_with(|work| {
-            (work.path == path || work.key == path || work.key == database_key(path))
-                .then(|| work.clone())
-        }) {
+        let key = database_key(path);
+        if let Ok(Some(work)) = RUN_WORK.try_with(|work| (work.key == key).then(|| work.clone())) {
             return work;
         }
-        with_entry(path, |key, entry| entry.work(key, path))
+        with_entry(&key, |entry| entry.work(&key))
     }
 
-    pub(super) fn for_run(key: &Path, path: &Path) -> Arc<Self> {
-        with_entry(key, |key, entry| {
+    pub(super) fn for_run(key: &Path) -> Arc<Self> {
+        with_entry(key, |entry| {
             // Adopt any work already admitted before the first scheduler started.
             // On restart the preceding run keeps its own counter and subscribers.
             if entry.claimed {
                 entry.work = Weak::new();
             }
-            let work = entry.work(key, path);
+            let work = entry.work(key);
             entry.claimed = true;
             work
         })
@@ -200,7 +180,7 @@ mod tests {
         )
         .unwrap();
         let key = database_key(&path);
-        let old = BackgroundWork::for_run(&key, &path);
+        let old = BackgroundWork::for_run(&key);
         let held = old.rank.hold().await;
         let mut cancelled = Box::pin(old.scope(old.rank.incremental(&path, vec![1])));
         tokio::select! {
@@ -210,7 +190,7 @@ mod tests {
         }
         drop(cancelled);
 
-        let new = BackgroundWork::for_run(&key, &path);
+        let new = BackgroundWork::for_run(&key);
         let mut current = Box::pin(new.scope(new.rank.incremental(&path, vec![2])));
         tokio::select! {
             biased;
@@ -238,5 +218,51 @@ mod tests {
                 .unwrap(),
             2
         );
+    }
+
+    #[test]
+    fn aliases_share_admission_with_translation_and_the_connection_pool() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let path = dir
+            .path()
+            .strip_prefix(&cwd)
+            .unwrap()
+            .join("new/library.db");
+        let work = BackgroundWork::for_database(&path);
+        let conn = rrss_core::db::open_at(&path).unwrap();
+        let alias = path.canonicalize().unwrap();
+        assert!(Arc::ptr_eq(&work, &BackgroundWork::for_database(&alias)));
+        assert!(Arc::ptr_eq(
+            &rrss_core::db::metrics::for_connection(&conn).unwrap(),
+            &rrss_core::db::pool::metrics(&alias).unwrap(),
+        ));
+        let sink = Arc::new(|_| {});
+        let runtime = crate::translate::runtime::Runtime::new(&path, sink.clone()).unwrap();
+        let same = crate::translate::runtime::Runtime::new(&alias, sink).unwrap();
+        assert!(Arc::ptr_eq(&runtime, &same));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn active_run_does_not_admit_work_for_a_retargeted_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.db");
+        let b = dir.path().join("b.db");
+        let alias = dir.path().join("alias.db");
+        let _a = rrss_core::db::open_at(&a).unwrap();
+        let _b = rrss_core::db::open_at(&b).unwrap();
+        std::os::unix::fs::symlink(&a, &alias).unwrap();
+        let original = BackgroundWork::for_database(&alias);
+        original
+            .bind(async {
+                std::fs::remove_file(&alias).unwrap();
+                std::os::unix::fs::symlink(&b, &alias).unwrap();
+                let new = BackgroundWork::for_database(&alias);
+                assert!(!Arc::ptr_eq(&original.db, &new.db));
+                assert!(Arc::ptr_eq(&new, &BackgroundWork::for_database(&b)));
+                assert!(Arc::ptr_eq(&original, &BackgroundWork::for_database(&a)));
+            })
+            .await;
     }
 }

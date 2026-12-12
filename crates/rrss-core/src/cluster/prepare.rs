@@ -3,7 +3,6 @@ use super::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Serialize)]
 struct Article {
     id: i64,
     feed: i64,
@@ -81,7 +80,7 @@ impl Graph {
             }
         }
         Self {
-            articles: inputs.articles.clone(),
+            articles: std::mem::take(&mut inputs.articles),
             groups: inputs.groups.clone(),
             members,
             vectors: std::mem::take(&mut inputs.vectors),
@@ -160,7 +159,7 @@ impl Graph {
         true
     }
     fn assign(&mut self, id: i64) {
-        let article = self.articles[&id].clone();
+        let article = &self.articles[&id];
         if let Some(cid) = article.cluster {
             self.refresh(cid);
             return;
@@ -404,7 +403,7 @@ pub(super) fn run(conn: &Connection, rebuild: bool) -> Result<u32> {
 mod tests {
     use super::*;
     #[test]
-    fn snapshot_vectors_are_limited_to_window_and_moved_into_graph() {
+    fn snapshot_moves_article_bodies_and_window_vectors_into_graph() {
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::db::open_at(&dir.path().join("window.db")).unwrap();
         crate::vector_space::seed_active(&conn, "fixture", 3);
@@ -419,10 +418,19 @@ mod tests {
             conn.execute("INSERT INTO chunks(article_id,ordinal,kind,text,embedding,space_id) VALUES(?1,0,'title_summary','fixture',?2,?3)",
                 params![id, rag::f32s_to_le(&[1.0,0.0,0.0]), space.id]).unwrap();
         }
-        let mut inputs = Inputs::load(&conn, 100, false).unwrap();
+        let body = "<p>Fixture for the library opening report.</p>".repeat(16384);
+        conn.execute("UPDATE articles SET content_html=?1", [&body])
+            .unwrap();
+        let mut inputs = Inputs::load(&conn, 100, true).unwrap();
         assert_eq!(inputs.vectors.keys().copied().collect::<Vec<_>>(), vec![2]);
+        assert!(inputs.articles[&1].html.is_none());
+        let body_ptr = inputs.articles[&2].html.as_ref().unwrap().as_ptr();
         let graph = Graph::new(&mut inputs, 100);
         assert!(inputs.vectors.is_empty());
+        assert!(inputs.articles.is_empty());
+        let moved = graph.articles[&2].html.as_ref().unwrap();
+        assert_eq!(moved.as_ptr(), body_ptr);
+        assert_eq!(moved, &body);
         assert_eq!(graph.vectors[&2], vec![1.0, 0.0, 0.0]);
     }
 }
@@ -441,17 +449,29 @@ pub(super) fn run_with(
         }
         let now = now_ms();
         let window = now - CLUSTER_WINDOW_DAYS * MS_PER_DAY;
-        let (before, signature, graph, calibration, merged) =
+        let (original_articles, original_groups, signature, graph, calibration, merged) =
             crate::db::read_snapshot(conn, |conn| {
-                let mut before = Inputs::load(conn, window, rebuild)?;
+                let mut inputs = Inputs::load(conn, window, rebuild)?;
                 let signature = crate::db::input_revision(conn, "cluster")?;
                 let calibration = calibrate(conn, window)?;
-                let mut graph = Graph::new(&mut before, now);
+                let original_articles: BTreeMap<_, _> = inputs
+                    .articles
+                    .values()
+                    .map(|a| (a.id, (a.cluster, a.fingerprint)))
+                    .collect();
+                let mut graph = Graph::new(&mut inputs, now);
                 if rebuild {
                     graph.rebuild(window);
                 }
                 let merged = graph.merge(window, calibration.threshold);
-                Ok((before, signature, graph, calibration, merged))
+                Ok((
+                    original_articles,
+                    inputs.groups,
+                    signature,
+                    graph,
+                    calibration,
+                    merged,
+                ))
             })?;
         if !rebuild && merged == 0 && calibration.cache.is_none() {
             return Ok(0);
@@ -460,24 +480,20 @@ pub(super) fn run_with(
         let articles: Vec<_> = graph
             .articles
             .values()
-            .filter(|a| {
-                let old = &before.articles[&a.id];
-                old.cluster != a.cluster || old.fingerprint != a.fingerprint
-            })
+            .filter(|a| original_articles[&a.id] != (a.cluster, a.fingerprint))
             .map(|a| serde_json::json!([a.id, a.cluster, a.fingerprint]))
             .collect();
         let added: Vec<_> = graph
             .groups
             .values()
-            .filter(|g| !before.groups.contains_key(&g.id))
+            .filter(|g| !original_groups.contains_key(&g.id))
             .collect();
         let changed: Vec<_> = graph
             .groups
             .values()
-            .filter(|g| before.groups.get(&g.id).is_some_and(|old| old != *g))
+            .filter(|g| original_groups.get(&g.id).is_some_and(|old| old != *g))
             .collect();
-        let removed: Vec<_> = before
-            .groups
+        let removed: Vec<_> = original_groups
             .keys()
             .filter(|id| !graph.groups.contains_key(id))
             .collect();

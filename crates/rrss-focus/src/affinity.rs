@@ -1,6 +1,7 @@
 //! 向量相似度分量：加权球面 k-means 与负反馈均值，纯内存计算。
 
 use sha2::{Digest, Sha256};
+use std::hash::{BuildHasher, Hasher, RandomState};
 
 use rrss_core::vector_math::{dot, normalized};
 
@@ -19,6 +20,59 @@ pub struct Feedback<'a> {
     pub vector: &'a [f32],
     /// 与 labels::Evidence.weight 相同，正数喜欢、负数不喜欢。
     pub weight: f64,
+}
+
+/// One scheduler run owns one cache. Long/recent and positive/negative
+/// evidence each retain at most two bytes per point plus small digests.
+#[derive(Default)]
+pub struct ClusterCache {
+    pub(crate) long: ClusterPair,
+    pub(crate) recent: ClusterPair,
+}
+
+#[derive(Default)]
+pub(crate) struct ClusterPair {
+    positive: Option<Geometry>,
+    negative: Option<Geometry>,
+}
+
+struct Geometry {
+    key: [u64; 2],
+    seeds: Vec<usize>,
+    first: Box<[u8]>,
+    last: Box<[u8]>,
+    partition: Vec<[u8; 32]>,
+}
+
+type Point = (i64, Vec<f32>, f64, usize);
+
+// Process-local fingerprints cover every occurrence, including duplicates
+// omitted by the persisted topic signature. The two keys are independent.
+fn geometry_key(points: &[&Point]) -> [u64; 2] {
+    static KEYS: std::sync::LazyLock<[RandomState; 2]> =
+        std::sync::LazyLock::new(|| [RandomState::new(), RandomState::new()]);
+    let mut hashes = KEYS.each_ref().map(BuildHasher::build_hasher);
+    for point in points {
+        let bytes = rrss_core::rag::f32s_to_le(&point.1);
+        for hash in &mut hashes {
+            hash.write_i64(point.0);
+            hash.write_usize(bytes.len());
+            hash.write(&bytes);
+        }
+    }
+    hashes.map(|hash| hash.finish())
+}
+
+fn hash_point(hash: &mut Sha256, point: &Point) {
+    hash.update(point.0.to_le_bytes());
+    hash.update((point.1.len() as u64).to_le_bytes());
+    let (blocks, tail) = point.1.as_chunks::<64>();
+    for block in blocks {
+        hash.update(block.map(f32::to_le_bytes).as_flattened());
+    }
+    for value in tail {
+        hash.update(value.to_le_bytes());
+    }
 }
 
 #[derive(Default)]
@@ -73,13 +127,23 @@ impl Profile {
     }
 
     pub fn learn(feedback: &[Feedback<'_>]) -> Self {
-        Self::learn_inner(feedback, None)
+        Self::learn_inner(feedback, None, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn learn_temporal(
         feedback: &[Feedback<'_>],
         weights: &[super::evidence::Weighted],
         recent: bool,
+    ) -> Self {
+        Self::learn_cached(feedback, weights, recent, None)
+    }
+
+    pub(crate) fn learn_cached(
+        feedback: &[Feedback<'_>],
+        weights: &[super::evidence::Weighted],
+        recent: bool,
+        cache: Option<&mut ClusterPair>,
     ) -> Self {
         let positive: Vec<_> = feedback
             .iter()
@@ -97,10 +161,15 @@ impl Profile {
                 weight: (-f.weight).max(0.0),
             })
             .collect();
-        let mut profile = Self::learn_inner(&positive, Some((weights, recent)));
+        let (pos, neg) = match cache {
+            Some(pair) => (Some(&mut pair.positive), Some(&mut pair.negative)),
+            None => (None, None),
+        };
+        let mut profile = Self::learn_inner(&positive, Some((weights, recent)), pos);
         profile.negative_profile = Some(Box::new(Self::learn_inner(
             &negative,
             Some((weights, recent)),
+            neg,
         )));
         profile
     }
@@ -108,6 +177,7 @@ impl Profile {
     fn learn_inner(
         feedback: &[Feedback<'_>],
         temporal: Option<(&[super::evidence::Weighted], bool)>,
+        cache: Option<&mut Option<Geometry>>,
     ) -> Self {
         let mut vectors: Vec<_> = feedback
             .iter()
@@ -130,41 +200,68 @@ impl Profile {
         } else {
             (positive.len() / 5).clamp(1, 8).min(positive.len())
         };
-        let mut centers = positive
-            .first()
-            .map(|p| vec![p.1.clone()])
-            .unwrap_or_default();
-        // 输入按文章 id 排序；最远点初始化、平票取较早输入，无随机状态。
-        while centers.len() < k {
-            let next = positive
+        // The first assignment depends on the sorted vectors alone. Recompute
+        // every weighted step, even if only the decay clock has advanced.
+        let cache = cache.filter(|_| (64..=32_768).contains(&positive.len()));
+        let key = cache.as_ref().map(|_| geometry_key(&positive));
+        let hit = cache
+            .as_deref()
+            .and_then(Option::as_ref)
+            .filter(|entry| Some(entry.key) == key);
+        #[cfg(feature = "rank-perf")]
+        if hit.is_some() {
+            crate::perf::record(|s| s.cluster_hits += 1);
+        }
+        let mut seeds = hit.map_or_else(|| vec![0], |entry| entry.seeds.clone());
+        let mut centers: Vec<_> = seeds.iter().map(|&i| positive[i].1.clone()).collect();
+        // Each new center only adds one candidate to the previous maximum.
+        // Keep total_cmp and first-minimum ties in article ID order.
+        let mut similarities = vec![f64::NEG_INFINITY; positive.len()];
+        while hit.is_none() && centers.len() < k {
+            let center = centers.last().unwrap();
+            for (point, best) in positive.iter().zip(&mut similarities) {
+                let similarity = dot(&point.1, center);
+                if similarity.total_cmp(best).is_gt() {
+                    *best = similarity;
+                }
+            }
+            let (index, &similarity) = similarities
                 .iter()
-                .min_by(|a, b| {
-                    nearest(&a.1, &centers)
-                        .1
-                        .total_cmp(&nearest(&b.1, &centers).1)
-                })
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
                 .unwrap();
             // Small temporal profiles must also separate unrelated topics;
             // otherwise an isolated burst could borrow another topic's dates.
-            if temporal.is_some() && nearest(&next.1, &centers).1 >= 0.85 {
+            if temporal.is_some() && similarity >= 0.85 {
                 break;
             }
-            centers.push(next.1.clone());
+            seeds.push(index);
+            centers.push(positive[index].1.clone());
         }
-        let mut assignments = vec![usize::MAX; positive.len()];
-        for _ in 0..MAX_ITERATIONS {
-            let next: Vec<_> = positive.iter().map(|p| nearest(&p.1, &centers).0).collect();
-            if next == assignments {
-                break;
+        drop(similarities);
+        let assign = |centers: &[Vec<f32>]| -> Box<[u8]> {
+            positive
+                .iter()
+                .map(|p| nearest(&p.1, centers).0 as u8)
+                .collect()
+        };
+        let first = hit.map_or_else(|| assign(&centers), |entry| entry.first.clone());
+        let mut assignments = first.clone();
+        for iteration in 0..MAX_ITERATIONS {
+            if iteration > 0 {
+                let next = assign(&centers);
+                if next == assignments {
+                    break;
+                }
+                assignments = next;
             }
-            assignments = next;
             for (i, center) in centers.iter_mut().enumerate() {
-                if assignments.contains(&i) {
+                if assignments.contains(&(i as u8)) {
                     *center = mean(
                         positive
                             .iter()
                             .zip(&assignments)
-                            .filter(|(_, group)| **group == i)
+                            .filter(|(_, group)| **group as usize == i)
                             .map(|(p, _)| (p.1.as_slice(), p.2)),
                         dims,
                     );
@@ -179,7 +276,7 @@ impl Profile {
                 positive
                     .iter()
                     .zip(&assignments)
-                    .filter(|(_, group)| **group == i)
+                    .filter(|(_, group)| **group as usize == i)
                     .map(|(p, _)| (p.0, dot(&p.1, center)))
                     .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
                     .map(|(id, _)| id)
@@ -190,25 +287,25 @@ impl Profile {
         // Include each member's input vector so re-embedding within a space
         // cannot silently merge incompatible cached topics. Repeated evidence
         // for one article affects scores, but is still one partition member.
-        let mut partition = Vec::new();
+        let same_partition = hit.filter(|entry| entry.last == assignments);
+        let mut partition = same_partition.map_or_else(Vec::new, |entry| entry.partition.clone());
         let semantic_representatives = (0..centers.len())
             .map(|i| {
                 let mut members: Vec<_> = positive
                     .iter()
                     .zip(&assignments)
-                    .filter(|(_, group)| **group == i)
+                    .filter(|(_, group)| **group as usize == i)
                     .map(|(p, _)| *p)
                     .collect();
                 members.dedup_by_key(|p| p.0);
                 let representative = members.first()?.0;
+                if same_partition.is_some() {
+                    return Some(representative);
+                }
                 let mut hash = Sha256::new();
                 hash.update((members.len() as u64).to_le_bytes());
                 for member in members {
-                    hash.update(member.0.to_le_bytes());
-                    hash.update((member.1.len() as u64).to_le_bytes());
-                    for value in &member.1 {
-                        hash.update(value.to_le_bytes());
-                    }
+                    hash_point(&mut hash, member);
                 }
                 partition.push(hash.finalize().into());
                 Some(representative)
@@ -247,7 +344,7 @@ impl Profile {
                     positive
                         .iter()
                         .zip(&assignments)
-                        .filter(|(_, g)| **g == i)
+                        .filter(|(_, g)| **g as usize == i)
                         .map(|(p, _)| p.3)
                         .collect(),
                 )
@@ -255,6 +352,15 @@ impl Profile {
             .collect();
         let negative_strength =
             confidence(vectors.iter().filter(|v| v.2 < 0.0).map(|v| v.3).collect());
+        if let (Some(slot), Some(key)) = (cache, key) {
+            *slot = Some(Geometry {
+                key,
+                seeds,
+                first,
+                last: assignments,
+                partition: partition.clone(),
+            });
+        }
         Self {
             strengths,
             negative_strength,
@@ -328,6 +434,63 @@ mod tests {
             })
             .collect();
         Profile::learn_temporal(&feedback, &weighted, false)
+    }
+
+    #[test]
+    fn cached_geometry_matches_fresh_training_after_input_changes() {
+        use super::super::evidence::Weighted;
+        let mut cache = ClusterPair::default();
+        let mut vectors: Vec<_> = (0..200)
+            .map(|i| {
+                let a = i as f32 * 0.04;
+                [a.cos(), a.sin()]
+            })
+            .collect();
+        let mut weights: Vec<_> = (0..200)
+            .map(|i| Weighted {
+                article_id: i,
+                day: i % 4,
+                explicit: false,
+                long: if i % 2 == 0 { 0.01 } else { -0.01 },
+                recent: 0.0,
+            })
+            .collect();
+        for step in 0..8 {
+            match step {
+                1 => weights.iter_mut().for_each(|v| v.long *= 0.91),
+                2 => weights[10].long = 10.0,
+                3 => weights[10].long = 0.0,
+                4 => weights[12].long = -1.0,
+                5 => vectors[8] = [-1.0, 0.0],
+                6 => weights.push(weights[8]),
+                7 => {
+                    weights.remove(8);
+                }
+                _ => {}
+            }
+            let feedback: Vec<_> = weights
+                .iter()
+                .map(|w| Feedback {
+                    id: w.article_id,
+                    vector: &vectors[w.article_id as usize],
+                    weight: w.long,
+                })
+                .collect();
+            let fresh = Profile::learn_temporal(&feedback, &weights, false);
+            let cached = Profile::learn_cached(&feedback, &weights, false, Some(&mut cache));
+            assert!(cache.positive.is_some() && cache.negative.is_some());
+            assert_eq!(fresh.signature(Some(1)), cached.signature(Some(1)));
+            assert_ne!(fresh.signature(Some(1)), cached.signature(Some(2)));
+            assert_eq!(
+                fresh.semantic_representatives,
+                cached.semantic_representatives
+            );
+            for v in &vectors {
+                let (a, id) = fresh.score(v);
+                let (b, other) = cached.score(v);
+                assert_eq!((a.to_bits(), id), (b.to_bits(), other), "step {step}");
+            }
+        }
     }
 
     #[test]

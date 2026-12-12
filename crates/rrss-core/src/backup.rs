@@ -1177,6 +1177,10 @@ mod tests {
 
         let check = inspect(&backup, dst.path()).unwrap();
         assert_eq!(check.counts.feeds, 1);
+        let alias = dst_db.canonicalize().unwrap();
+        let key = crate::db::pool::database_key(&dst_db);
+        assert_eq!(crate::db::pool::database_key(&alias), key);
+        assert!(crate::db::pool::metrics(&dst_db).is_none());
         schedule_restore(dst.path(), &check.source).unwrap();
         let result = apply_pending(dst.path(), &dst_db)
             .unwrap()
@@ -1184,7 +1188,13 @@ mod tests {
         assert!(result.ok, "{result:?}");
         assert_eq!(restore_result(dst.path()), Some(result));
 
-        let conn = Connection::open(&dst_db).unwrap();
+        let conn = open_at(&dst_db).unwrap();
+        let from_alias = open_at(&alias).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &crate::db::metrics::for_connection(&conn).unwrap(),
+            &crate::db::metrics::for_connection(&from_alias).unwrap(),
+        ));
+        assert_eq!(counts(&from_alias).unwrap().feeds, 1);
         assert_eq!(counts(&conn).unwrap().feeds, 1);
         assert!(dst.path().join(SESSIONS).join("s1.jsonl").is_file());
         assert!(!dst.path().join(SESSIONS).join("other.jsonl").exists());

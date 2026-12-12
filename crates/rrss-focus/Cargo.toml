@@ -7,6 +7,7 @@ description = "Focus ranking, candidate pool and page assembly (no UI)"
 publish = false
 
 [features]
+rank-perf = ["evaluation-clock"]
 # Offline evaluation clock and weight overrides; production builds leave it off.
 evaluation-clock = ["rrss-core/evaluation-clock"]
 
@@ -17,8 +18,8 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile = "3"
 tracing.workspace = true
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["backup"] }
-tempfile = "3"
