@@ -77,7 +77,7 @@ export function useConversationRuntime({ onError, onDone, store: injected }: Con
   // 回复位置的等待过程与收起后的摘要（同一时间只有一轮）。
   const [turns] = useState(() => createTurnStore());
   const status = useConversationStatus(store);
-  const revisions = useRef(new Map<number, number>());
+  const pendingLoads = useRef(new Map<number, { finished: boolean }>());
   const settled = useRef(new Set<number>());
   const olderInflight = useRef(new Set<number>());
   const outgoingSeq = useRef(0);
@@ -103,10 +103,17 @@ export function useConversationRuntime({ onError, onDone, store: injected }: Con
 
   const loadMessages = useCallback(async (id: number, finished = false) => {
     if (id <= 0) return;
-    const revision = (revisions.current.get(id) ?? 0) + 1;
-    revisions.current.set(id, revision);
-    const page = await api.messages(id);
-    if (revisions.current.get(id) !== revision) return;
+    const request = { finished };
+    pendingLoads.current.set(id, request);
+    let page: MessagesPage;
+    try {
+      page = await api.messages(id);
+    } catch (err) {
+      if (pendingLoads.current.get(id) === request) pendingLoads.current.delete(id);
+      throw err;
+    }
+    if (pendingLoads.current.get(id) !== request) return;
+    pendingLoads.current.delete(id);
     store.update(id, (current) => {
       const stream = current.stream;
       const last = page.messages.at(-1);
@@ -139,7 +146,12 @@ export function useConversationRuntime({ onError, onDone, store: injected }: Con
     }
   }, [store]);
 
-  const release = useCallback((id: number) => store.release(id), [store]);
+  const release = useCallback((id: number) => {
+    // 首次读取还没返回时可能没有快照。离开后也要使这次读取失效，避免重新填入旧历史。
+    const pending = pendingLoads.current.get(id);
+    if (pending && !pending.finished && store.canRelease(id)) pendingLoads.current.delete(id);
+    return store.release(id);
+  }, [store]);
 
   useEffect(() => {
     let disposed = false;
@@ -156,7 +168,7 @@ export function useConversationRuntime({ onError, onDone, store: injected }: Con
       turns.attach(id);
       store.setFailure(threadSlot(id, ""), () => null);
       settled.current.delete(id);
-      revisions.current.set(id, (revisions.current.get(id) ?? 0) + 1);
+      pendingLoads.current.delete(id);
       store.setStatus({ busyThreadId: id });
       store.update(id, (current) => (current.stream === null ? current : { ...current, stream: null }));
     }));

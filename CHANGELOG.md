@@ -6,6 +6,9 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ### Changed
 
+- Switching chats while history is loading now releases inactive conversations sooner. The reader releases audio and video resources when you leave an article and uses less temporary memory when correcting a file's media type.
+- Scrolling through Focus skips re-rendering unchanged article cards, reducing work as you browse.
+- Closing the reader releases the previous article's page elements sooner, reducing memory retained after reading long articles.
 - Focus uses less memory during full refreshes and ranks new articles faster in large libraries, especially when several feeds update in a row. It also skips redundant writes and opens faster during refreshes in libraries with many unscored articles.
 - RRSS frees cold SQLite page caches after it has been in the system tray for a minute and keeps the two most recently used idle connections warm.
 - Article images now load lazily as you scroll instead of pre-decoding off-screen images in the background, reducing renderer and GPU memory usage when reading image-heavy articles and browsing across multiple articles.

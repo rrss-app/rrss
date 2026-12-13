@@ -53,7 +53,7 @@ export function DirectPlayer({ url, blockUrl, articleId, media, title, poster, o
   const label = siteLabel(url);
 
   useEffect(() => {
-    if (!requested || articleId == null) return;
+    if (!requested || external || articleId == null) return;
     const controller = new AbortController();
     let objectUrl = "";
     void (async () => {
@@ -67,7 +67,7 @@ export function DirectPlayer({ url, blockUrl, articleId, media, title, poster, o
         const type = playableType(media, blob.type);
         const typed = blob.type.split(";")[0]?.trim().toLowerCase() === type
           ? blob
-          : new Blob([await blob.arrayBuffer()], { type });
+          : blob.slice(0, blob.size, type);
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(typed);
         setSrc(objectUrl);
@@ -79,11 +79,20 @@ export function DirectPlayer({ url, blockUrl, articleId, media, title, poster, o
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [articleId, blockUrl, media, requested]);
+  }, [articleId, blockUrl, external, media, requested]);
 
   useEffect(() => {
-    if (src) void playerRef.current?.play().catch(() => {});
-  }, [src]);
+    const player = playerRef.current;
+    if (!src || external || !player) return;
+    void player.play().catch(() => {});
+    return () => {
+      // 撤销对象 URL 后，已打开的播放器仍可持有媒体。只重置真正卸下的节点。
+      if (player.isConnected) return;
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+    };
+  }, [src, external]);
 
   if (external || articleId == null) {
     return (

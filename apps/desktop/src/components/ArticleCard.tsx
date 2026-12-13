@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { memo, useState, type CSSProperties } from "react";
 import type { ArticleView } from "../lib/api";
 import type { RankReasonView } from "../bindings";
 import { localIconHref, sourceHue, sourceInitial } from "../lib/sourceAvatar";
@@ -28,7 +28,7 @@ export function SourceAvatar({ title, size = 16, iconHref = "" }: { title: strin
 }
 
 /** 一篇文章的完整卡片。相近报道的组头、成员行与组尾见 `FocusCluster`。 */
-export function ArticleCard({
+export const ArticleCard = memo(function ArticleCard({
   row, focused = false, representative = false, details = true, review, reviewBusy = false, hideThreshold = 0, onReview, onOpen, onCite, onRate, onStar, onSource,
   dislike, onDislikeAction,
 }: {
@@ -40,7 +40,7 @@ export function ArticleCard({
   review?: SpotReview;
   reviewBusy?: boolean;
   hideThreshold?: number;
-  onReview?: (action: SpotAction) => void;
+  onReview?: (id: number, action: SpotAction) => void;
   onOpen: (id: number) => void;
   onCite: (id: number) => void;
   /** 点来源名：进入订阅模式并选中这个源。 */
@@ -49,7 +49,7 @@ export function ArticleCard({
   onStar?: (row: ArticleView) => void;
   /** 点踩后的撤销窗口：正文虚化、不能再打开，盖一行提示。 */
   dislike?: DislikeState;
-  onDislikeAction?: (action: DislikeAction) => void;
+  onDislikeAction?: (id: number, action: DislikeAction) => void;
 }) {
   const { t } = useTranslation("focus");
   const score = review?.article.score ?? row.score;
@@ -99,7 +99,7 @@ export function ArticleCard({
               onClick={() => onRate(row, false)}><ThumbIcon down filled={row.feedback === -1} /></button>
           </div>
         </div>
-        {details && review && onReview ? <SpotCheckReveal review={review} threshold={hideThreshold} busy={reviewBusy} onAction={onReview} /> : null}
+        {details && review && onReview ? <SpotCheckReveal review={review} threshold={hideThreshold} busy={reviewBusy} onAction={action => onReview(row.id, action)} /> : null}
       </div>
   );
   return (
@@ -120,12 +120,12 @@ export function ArticleCard({
       {dismissed && onDislikeAction ? <>
         <div className="dismiss-stage" onClick={(event) => event.stopPropagation()}>
           {body}
-          <DislikeVeil state={dismissed} onAction={onDislikeAction} />
+          <DislikeVeil state={dismissed} onAction={action => onDislikeAction(row.id, action)} />
         </div>
         {dismissed.rules ? <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-          <DislikeRulesPanel rules={dismissed.rules} onAction={onDislikeAction} />
+          <DislikeRulesPanel rules={dismissed.rules} onAction={action => onDislikeAction(row.id, action)} />
         </div> : null}
       </> : body}
     </article>
   );
-}
+});

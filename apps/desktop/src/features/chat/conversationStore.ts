@@ -63,6 +63,8 @@ export type ConversationStore = {
    * 返回是否真正释放。
    */
   release: (threadId: number) => boolean;
+  /** 同一套回收条件也适用于尚未返回的首屏请求。 */
+  canRelease: (threadId: number) => boolean;
   getOutgoing: (slot: string) => Outgoing | null;
   subscribeOutgoing: (slot: string, listener: Listener) => () => void;
   /** 返回同一引用时不通知。 */
@@ -115,6 +117,8 @@ export function createConversationStore(): ConversationStore {
   const notify = (threadId: number) => {
     for (const listener of [...(listeners.get(threadId) ?? [])]) listener();
   };
+  const canRelease = (threadId: number) =>
+    !listeners.has(threadId) && status.busyThreadId !== threadId && !conversations.get(threadId)?.stream;
 
   return {
     get: (threadId) => conversations.get(threadId) ?? EMPTY_CONVERSATION,
@@ -137,13 +141,8 @@ export function createConversationStore(): ConversationStore {
       status = next;
       for (const listener of [...statusListeners]) listener();
     },
-    release(threadId) {
-      const current = conversations.get(threadId);
-      if (!current) return false;
-      if (listeners.has(threadId) || status.busyThreadId === threadId || current.stream !== null) return false;
-      conversations.delete(threadId);
-      return true;
-    },
+    canRelease,
+    release: (threadId) => canRelease(threadId) && conversations.delete(threadId),
     getOutgoing: outgoing.get,
     subscribeOutgoing: outgoing.subscribe,
     setOutgoing: outgoing.set,

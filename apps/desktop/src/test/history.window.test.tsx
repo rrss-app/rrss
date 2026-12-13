@@ -105,6 +105,54 @@ describe("message history window", () => {
     return mounted;
   }
 
+  async function openRuntime() {
+    let chat!: ReturnType<typeof useConversationRuntime>;
+    function Probe() {
+      chat = useConversationRuntime({ onError: () => {}, onDone: () => {} });
+      return null;
+    }
+    await open(<Probe />);
+    return chat;
+  }
+
+  it("discards late history after leaving, without invalidating a newer visit or a shared thread", async () => {
+    const chat = await openRuntime();
+    const late = deferred<MessagesPage>();
+    box.stub!.handle("messages", () => late.promise);
+    const abandoned = chat.loadMessages(1);
+    chat.release(1);
+    const previous = chat.loadMessages(2);
+    chat.release(2);
+    const unsubscribe = chat.store.subscribe(3, () => {});
+    const shared = chat.loadMessages(3);
+    chat.release(3);
+    box.stub!.handle("messages", () => page([message(2, "最新")], false));
+    await chat.loadMessages(2);
+    late.resolve(page([message(1, "旧页")], false));
+    await Promise.all([abandoned, previous, shared]);
+    expect(chat.store.get(1)).toBe(EMPTY_CONVERSATION);
+    expect(chat.store.get(2).messages[0]?.id).toBe(2);
+    expect(chat.store.get(3).messages[0]?.id).toBe(1);
+    unsubscribe();
+  });
+
+  it("keeps a pending reply refresh alive when the thread is released", async () => {
+    const chat = await openRuntime();
+    const late = deferred<MessagesPage>();
+    box.stub!.handle("messages", () => late.promise);
+    act(() => {
+      box.events!.emit("chat:start", 1);
+      box.events!.emit("chat:delta", { thread_id: 1, text: "答复", document: null });
+      box.events!.emit("chat:done", 1);
+    });
+    chat.release(1);
+    expect(chat.store.get(1).stream?.text).toBe("答复");
+    late.resolve(page([{ ...message(2, "答复"), role: "assistant" }], false));
+    await harness.flush();
+    expect(chat.store.get(1).stream).toBeNull();
+    expect(chat.store.get(1).messages[0]?.text).toBe("答复");
+  });
+
   it("loads the latest page, then older pages without duplicates, and keeps citations", async () => {
     box.stub!.handle("messages", (id: number, before?: number | null) => {
       expect(id).toBe(1);

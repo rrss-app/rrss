@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReaderView, TranslationStartMode } from "../../bindings";
 import type { ReaderTicket } from "./readerRequests";
 import { createTranslationSession, type TranslationSessionView } from "./translationSession";
@@ -34,7 +34,14 @@ export function useReaderTranslation(reader: ReaderView | null, ticket: ReaderTi
   onReader: (reader: ReaderView) => void, onFirstBody: () => void, settingsUpdatedAt: number) {
   const [view, setView] = useState<{ ticket: ReaderTicket; sourceHash: string; value: TranslationSessionView } | null>(null);
   const controller = useRef<ReturnType<typeof createTranslationSession> | null>(null);
-  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  // ReaderHost 关闭后仍挂载。旧的 React 状态会留到下次渲染，不能让它持有整棵正文。
+  const body = useRef<{ node: HTMLDivElement | null; revision: number }>({ node: null, revision: 0 });
+  const [bodyRevision, setBodyRevision] = useState(0);
+  const onBody = useCallback((node: HTMLDivElement | null) => {
+    if (body.current.node === node) return;
+    body.current = { node, revision: body.current.revision + 1 };
+    setBodyRevision(body.current.revision);
+  }, []);
   const viewport = useRef<ReturnType<typeof observeReaderViewport> | null>(null);
   const latest = useRef({ reader, owns, onReader, onFirstBody });
   latest.current = { reader, owns, onReader, onFirstBody };
@@ -92,11 +99,13 @@ export function useReaderTranslation(reader: ReaderView | null, ticket: ReaderTi
     };
   }, [ticket, sourceHash]);
   useEffect(() => {
-    if (!body || !ticket) return;
-    const observer = observeReaderViewport(body, value => controller.current?.setViewport(value));
+    // 票据与正文同时切换时，等 ref 的更新提交后再扫描新正文，避免重复观察。
+    const { node, revision } = body.current;
+    if (!node || !ticket || revision !== bodyRevision) return;
+    const observer = observeReaderViewport(node, value => controller.current?.setViewport(value));
     viewport.current = observer;
     return () => { observer.dispose(); if (viewport.current === observer) viewport.current = null; };
-  }, [body, ticket, sourceHash]);
+  }, [bodyRevision, ticket, sourceHash]);
   const lastSettingsRead = useRef(settingsUpdatedAt);
   useEffect(() => {
     const previous = lastSettingsRead.current;
@@ -108,7 +117,7 @@ export function useReaderTranslation(reader: ReaderView | null, ticket: ReaderTi
     state: view?.ticket === ticket && view.sourceHash === sourceHash ? view.value : EMPTY,
     /** 这次打开的会话已发布过状态（打开时的只读握手已开始或结束）；之前调用 start 会被忽略。 */
     published: view?.ticket === ticket && view.sourceHash === sourceHash,
-    onBody: setBody,
+    onBody,
     start: (mode: TranslationStartMode = "default") => { viewport.current?.read(); return controller.current?.start(mode); },
     recover: () => controller.current?.recover(),
     retrySave: () => controller.current?.retrySave(),

@@ -5,7 +5,7 @@ const dist = "test-results/f0-2/dist";
 
 export default defineConfig({
   testDir: "./perf",
-  testMatch: "baseline.spec.ts",
+  testMatch: process.env.PERF_MEMORY === "1" ? "memory.spec.ts" : "baseline.spec.ts",
   outputDir: "./test-results/f0-2/playwright",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

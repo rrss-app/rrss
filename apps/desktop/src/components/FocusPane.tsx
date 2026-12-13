@@ -617,14 +617,14 @@ export function FocusPane({
                     review={spotReviews[row.id]}
                     reviewBusy={spotBusy}
                     hideThreshold={ranking.hide_threshold}
-                    onReview={onSpotAction ? action => onSpotAction(row.id, action) : undefined}
+                    onReview={onSpotAction}
                     focused={focused}
                     onOpen={onOpen}
                     onCite={onCite}
                     onSource={onSource}
                     onRate={onRate}
                     dislike={dislikes[row.id]}
-                    onDislikeAction={onDislikeAction ? (action) => onDislikeAction(row.id, action) : undefined}
+                    onDislikeAction={onDislikeAction}
                     onStar={onStar}
                   />
                 )}

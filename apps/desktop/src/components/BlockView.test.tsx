@@ -539,9 +539,13 @@ describe("embeds", () => {
       error: "",
     });
     const fetched: string[] = [];
+    const blob = new Blob([new Uint8Array([0, 1, 2])], { type: "application/octet-stream" });
+    const readBytes = vi.fn(async () => new ArrayBuffer(blob.size));
+    Object.defineProperty(blob, "arrayBuffer", { value: readBytes });
+    const create = vi.fn((_value: Blob) => "blob:local-media");
+    const revoke = vi.fn();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       fetched.push(String(input));
-      const blob = new Blob([new Uint8Array([0, 1, 2])], { type: "video/mp4" });
       return { ok: true, blob: async () => blob };
     }));
     const previousCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
@@ -549,25 +553,26 @@ describe("embeds", () => {
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
       writable: true,
-      value: () => "blob:local-media",
+      value: create,
     });
     Object.defineProperty(URL, "revokeObjectURL", {
       configurable: true,
       writable: true,
-      value: () => {},
+      value: revoke,
     });
     const open = vi.fn();
-    const { host, unmount } = mount(
+    const article = (articleId: number) => (
       <BlockView
         onOpenUrl={open}
         document={{ v: 1, blocks: [{ t: "embed", kind: "video", url: videoUrl, title: "Clip", poster: posterUrl }] }}
-        articleId={7}
+        articleId={articleId}
         media={[
           { src: posterUrl, href: "https://cdn.example/forged.png", width: null, height: null, error: "" },
           { src: `rrss-frame:${videoUrl}`, href: "rrss://localhost/media/9", width: 320, height: 180, error: "" },
         ]}
-      />,
+      />
     );
+    const { host, root, unmount } = mount(article(7));
     try {
       const player = host.querySelector("video")!;
       expect(player.controls).toBe(true);
@@ -580,9 +585,28 @@ describe("embeds", () => {
       expect(fetched).toEqual(["rrss://localhost/media/8"]);
       expect(host.querySelector("video")).toBe(player);
       expect(player.getAttribute("src")).toBe("blob:local-media");
+      expect(create.mock.calls[0]?.[0]).toMatchObject({ size: blob.size, type: "video/mp4" });
+      expect(readBytes).not.toHaveBeenCalled();
+      expect(revoke).not.toHaveBeenCalled();
       expect(play).toHaveBeenCalled();
       expect(host.textContent).not.toContain("cdn.example");
-      act(() => { host.querySelector("video")!.dispatchEvent(new Event("error")); });
+      player.load = vi.fn();
+      act(() => root.render(article(7)));
+      expect(player.getAttribute("src")).toBe("blob:local-media");
+      expect(player.load).not.toHaveBeenCalled();
+      act(() => root.render(article(8)));
+      expect(player.hasAttribute("src")).toBe(false);
+      expect(player.load).toHaveBeenCalled();
+      expect(revoke).toHaveBeenCalledWith("blob:local-media");
+      act(() => root.render(article(7)));
+      const reopened = host.querySelector("video")!;
+      expect(reopened.src).not.toMatch(/^blob:/);
+      await act(async () => { reopened.dispatchEvent(new Event("play")); });
+      expect(reopened.src).toBe("blob:local-media");
+      revoke.mockClear();
+      act(() => { reopened.dispatchEvent(new Event("error")); });
+      expect(reopened.hasAttribute("src")).toBe(false);
+      expect(revoke).toHaveBeenCalledWith("blob:local-media");
       act(() => { host.querySelector("button")!.click(); });
       expect(open).toHaveBeenCalledWith("https://cdn.example/a.mp4");
     } finally {
