@@ -134,8 +134,14 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     const rows = articleStore.mergeRows(page.articles, ROW_FIELDS);
     return rows === page.articles ? page : { ...page, articles: rows };
   };
+  // 「推荐详情」只改卡片显示，切换时就地生效：写入落定后才发出的整页读取能读到它，在那之前到的页都按本地值显示。
+  let details: { value: boolean; seq: number } | null = null;
+  let detailsSeq = 0;
+  let detailsSaved = 0;
+  const withDetails = (page: FocusPage, value: boolean): FocusPage =>
+    page.ranking.show_details === value ? page : { ...page, ranking: { ...page.ranking, show_details: value } };
   const publish = (patch: Partial<FocusSnapshot>) => {
-    if (patch.page) patch = { ...patch, page: withState(patch.page) };
+    if (patch.page) patch = { ...patch, page: withState(details ? withDetails(patch.page, details.value) : patch.page) };
     if (pendingPage && patch.page) {
       for (const row of patch.page.articles) if (row.row_kind === 0) pendingIds.delete(row.id);
       for (const id of dismissedIds) pendingIds.delete(id);
@@ -270,11 +276,13 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
     // 筛选存于宿主设置：先等本实例排队的写入完成，再读取实际生效范围。
     await writes;
     if (!owns(gen)) return;
+    const savedDetails = detailsSaved;
     try {
       const page = await readPage(requestedCluster);
       if (owns(gen)) {
         list.markLoaded(gen);
         ingestedThrough = page.ingested_through;
+        if (details && details.seq <= savedDetails) details = null;
         publish({ page: visiblePage(keepReading(page, state.page)), expandedCluster: requestedCluster });
       }
     } catch (err) {
@@ -313,6 +321,27 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       if (active) notify({ message: formatNotice(i18n.t("session.settingFailed", { ns: "focus" }), err) });
     });
     return reload();
+  }
+
+  /** 「推荐详情」不影响排序：就地切换卡片显示，不重读列表、不重置浏览位置；写入失败时退回原值。 */
+  function setShowDetails(value: boolean) {
+    const seq = ++detailsSeq;
+    details = { value, seq };
+    if (state.page) publish({ page: state.page });
+    writes = writes.then(async () => {
+      try {
+        await api.setSetting("focus_show_details", value ? "1" : "0");
+      } catch (err) {
+        if (active) notify({ message: formatNotice(i18n.t("session.settingFailed", { ns: "focus" }), err) });
+        if (details?.seq === seq) {
+          details = null;
+          if (state.page) publish({ page: withDetails(state.page, !value) });
+        }
+      } finally {
+        detailsSaved = seq;
+      }
+    });
+    return writes;
   }
 
   /** 改名、移动和退订也改变文章标题、规则作用域或列表内容；新树已在查询缓存里，这里只重读列表。 */
@@ -612,10 +641,10 @@ export function createFocusSession(notify: (notice: FocusNotice) => void, readFe
       })();
     },
     setRanking(key: RankingToggle, value: boolean) {
+      if (key === "show_details") return setShowDetails(value);
       resetNavigation();
       return changeSetting(async () => {
         const id = { cluster_group: "cluster_group_enabled", interest_boost: "interest_boost_enabled",
-          show_details: "focus_show_details",
           rerank: "focus_rerank_enabled", hide_noisy: "focus_hide_noisy", rank_features: "rank_features_enabled",
           rank_source: "rank_source_enabled", rank_coverage: "rank_coverage_enabled", rank_freshness: "rank_freshness_enabled", rank_affinity: "rank_affinity_enabled",
           rank_fitted: "rank_fitted_enabled" } as const;

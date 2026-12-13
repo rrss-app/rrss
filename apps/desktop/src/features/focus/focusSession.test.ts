@@ -84,6 +84,27 @@ it("ranking switches use existing stored keys and regroup only after a successfu
   expect(session.getSnapshot().expandedCluster).toBeNull();
 });
 
+it("toggles recommendation details in place without rereading or resetting the list, and reverts on failure", async () => {
+  let stored = false;
+  const read = vi.spyOn(api, "focus").mockImplementation(async () => ({ ...TWO_ARTICLE_PAGE, ranking: { ...TWO_ARTICLE_PAGE.ranking, show_details: stored } }));
+  const saved = deferred<void>();
+  const write = vi.spyOn(api, "setSetting").mockImplementationOnce(async (id, value) => { await saved.promise; stored = value === "1"; return { id, value }; });
+  session.start(); await flushUpdates();
+  const { reset } = session.getNavigation();
+  const toggled = session.setRanking("show_details", true);
+  expect(session.getRanking().show_details).toBe(true);
+  saved.resolve(); await toggled;
+  expect(write.mock.calls).toEqual([["focus_show_details", "1"]]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(session.getNavigation().reset).toBe(reset);
+  await session.reload();
+  expect(session.getRanking().show_details).toBe(true);
+
+  write.mockRejectedValueOnce(new Error("offline"));
+  await session.setRanking("show_details", false);
+  expect(session.getRanking().show_details).toBe(true);
+});
+
 it("serializes host filters and queries only the final effective setting", async () => {
   let filter = "all";
   const first = deferred<void>();
