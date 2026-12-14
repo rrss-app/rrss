@@ -66,7 +66,14 @@
     "notices": "开源许可",
     "noticesLoading": "正在读取…",
     "noticesMissing": "这个构建没有附带第三方许可声明，发布版才有。",
-    "back": "返回"
+    "back": "返回",
+    "version": "版本 {{version}}",
+    "checkUpdate": "检查更新",
+    "checking": "正在检查…",
+    "upToDate": "已是最新版本",
+    "available": "新版本 {{version}} 已发布",
+    "download": "前往下载",
+    "checkFailed": "检查失败：{{reason}}"
   },
   "confirm": {
     "close": "关闭",
@@ -75,6 +82,12 @@
   },
   "toast": {
     "dismiss": "关闭通知"
+  },
+  "update": {
+    "available": "RRSS {{version}} 已发布",
+    "view": "查看",
+    "skip": "跳过此版本",
+    "skipFailed": "未能跳过此版本：{{reason}}"
   },
   "theme": {
     "system": "跟随系统",

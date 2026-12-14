@@ -4,6 +4,10 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Added
+
+- RRSS now checks GitHub for new versions and shows a notice and a dot on About when one is available. Automatic checks wait 24 hours after success and retry after an hour on failure. You can open the release page or skip that version. About shows the current version with a Check for updates button, and automatic checks can be turned off in Settings → Advanced → Updates. It only notifies; nothing is downloaded or installed.
+
 ### Changed
 
 - Switching chats while history is loading now releases inactive conversations sooner. The reader releases audio and video resources when you leave an article and uses less temporary memory when correcting a file's media type.

@@ -142,6 +142,13 @@
 .about-facts li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .about-facts li > .icon { color: var(--accent); }
 .about-license { font-size: 12px; }
+.about-version { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-3); font-size: 12px; color: var(--text-2); }
+.about-version-status { color: var(--text-muted); overflow-wrap: anywhere; }
+.about-version[data-available] .about-version-status { color: var(--text); }
+.about-version-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-left: auto; }
+.about-version .link-btn { padding: 0; font-size: 12px; }
+.about-version .about-version-skip { color: var(--text-muted); }
+.about-version .about-version-skip:hover { color: var(--text); }
 .about-actions { justify-content: flex-end; gap: 12px; flex-shrink: 0; }
 .about-notices-link { margin-right: auto; padding: 0; font-size: 12px; }
 .about-panel.notices { width: min(720px, 92vw); display: flex; flex-direction: column; overflow: hidden; }

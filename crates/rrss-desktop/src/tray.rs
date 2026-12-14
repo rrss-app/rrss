@@ -5,7 +5,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use rrss_app::views::{TrayLabels, VectorSpaceStatusView, WindowPresence, WindowRestored};
+use rrss_app::views::{
+    AppUpdateView, TrayLabels, VectorSpaceStatusView, WindowPresence, WindowRestored,
+};
 use rrss_app::window_close::{CloseAction, CloseChoice, CloseDecision};
 use rrss_app::{UiError, ui_error::host::HostError};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -25,6 +27,8 @@ pub const RESTORED_EVENT: &str = "window:restored";
 pub const PRESENCE_EVENT: &str = "window:presence";
 /// 退出前通知前端结束当前阅读会话并写出信号队列，最多等 `BEFORE_EXIT_WAIT`。
 pub const BEFORE_EXIT_EVENT: &str = "app:before-exit";
+/// 自动检查成功；藏在托盘期间只保留最后一次结果，唤回后再发。
+pub const APP_UPDATE_EVENT: &str = "app:update";
 /// 「记住退出」要先写设置再退出，最多等这么久；写不进也照样退出，只是下次还会再问。
 const REMEMBER_QUIT_WAIT: Duration = Duration::from_secs(2);
 /// 退出前等前端回执的最长宽限；超时仍退出，不卡死关程序。
@@ -44,6 +48,7 @@ pub struct Tray {
     dirty_feeds: AtomicBool,
     dirty_status: AtomicBool,
     dirty_vector_stale: Mutex<Option<VectorSpaceStatusView>>,
+    dirty_app_update: Mutex<Option<AppUpdateView>>,
     quitting: AtomicBool,
     exit_ack: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     close_action: Mutex<Option<CloseAction>>,
@@ -61,6 +66,7 @@ impl Tray {
             dirty_feeds: AtomicBool::new(false),
             dirty_status: AtomicBool::new(false),
             dirty_vector_stale: Mutex::new(None),
+            dirty_app_update: Mutex::new(None),
             quitting: AtomicBool::new(false),
             exit_ack: Mutex::new(None),
             close_action: Mutex::new(Some(action)),
@@ -118,6 +124,33 @@ impl Tray {
     pub fn note_hidden_vector_stale(&self, view: VectorSpaceStatusView) {
         if let Ok(mut slot) = self.dirty_vector_stale.lock() {
             *slot = Some(view);
+        }
+    }
+
+    pub fn note_hidden_app_update(&self, view: AppUpdateView) {
+        if let Ok(mut slot) = self.dirty_app_update.lock() {
+            *slot = Some(view);
+        }
+    }
+
+    fn take_hidden_app_update(&self) -> Option<AppUpdateView> {
+        self.dirty_app_update
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    fn reset_hidden_state(&self) {
+        if let Ok(mut slot) = self.hidden_at.lock() {
+            *slot = Some(Instant::now());
+        }
+        self.dirty_feeds.store(false, Ordering::SeqCst);
+        self.dirty_status.store(false, Ordering::SeqCst);
+        if let Ok(mut slot) = self.dirty_vector_stale.lock() {
+            *slot = None;
+        }
+        if let Ok(mut slot) = self.dirty_app_update.lock() {
+            *slot = None;
         }
     }
 
@@ -398,6 +431,11 @@ pub fn show_main(app: &AppHandle) {
         {
             tracing::warn!(%error, "emit deferred vector-space stale");
         }
+        if let Some(view) = tray.take_hidden_app_update()
+            && let Err(error) = app.emit_to(MAIN, APP_UPDATE_EVENT, view)
+        {
+            tracing::warn!(%error, "emit deferred app update");
+        }
     }
 }
 
@@ -418,15 +456,9 @@ fn apply(app: &AppHandle, decision: CloseDecision) {
         }
         CloseDecision::Hide => {
             let tray = app.state::<Tray>();
+            // 先清上次隐藏留下的脏标记，再把窗口标成隐藏，避免刚进入隐藏态就擦掉新到的事件。
+            tray.reset_hidden_state();
             let epoch = tray.begin_hide();
-            if let Ok(mut slot) = tray.hidden_at.lock() {
-                *slot = Some(Instant::now());
-            }
-            tray.dirty_feeds.store(false, Ordering::SeqCst);
-            tray.dirty_status.store(false, Ordering::SeqCst);
-            if let Ok(mut slot) = tray.dirty_vector_stale.lock() {
-                *slot = None;
-            }
             set_presence(app, WindowPresence::Tray);
             tauri::async_runtime::spawn(crate::commands::web_window::close_for_tray(app.clone()));
             match window.hide() {
@@ -524,5 +556,54 @@ mod tests {
         tray.stop_cache_reclaim();
         assert!(tray.is_hidden());
         assert!(!tray.hidden_in_epoch(epoch));
+    }
+
+    #[test]
+    fn hidden_app_update_keeps_latest_until_taken_or_rehidden() {
+        let tray = Tray::new(CloseAction::Tray);
+        let first = AppUpdateView {
+            current: "0.5.3".into(),
+            latest: Some("0.6.0".into()),
+            available: true,
+            skipped: false,
+            checked_at: Some(1_000),
+            url: "https://github.com/rrss-app/rrss/releases/tag/v0.6.0".into(),
+        };
+        let second = AppUpdateView {
+            latest: Some("0.6.1".into()),
+            url: "https://github.com/rrss-app/rrss/releases/tag/v0.6.1".into(),
+            ..first.clone()
+        };
+        tray.reset_hidden_state();
+        tray.begin_hide();
+        tray.note_hidden_app_update(first.clone());
+        tray.note_hidden_app_update(second);
+        assert_eq!(
+            tray.take_hidden_app_update()
+                .and_then(|view| view.latest)
+                .as_deref(),
+            Some("0.6.1")
+        );
+        assert!(tray.take_hidden_app_update().is_none());
+
+        tray.note_hidden_app_update(first.clone());
+        tray.note_hidden_app_update(AppUpdateView {
+            latest: None,
+            available: false,
+            url: "https://github.com/rrss-app/rrss/releases/latest".into(),
+            ..first.clone()
+        });
+        assert!(!tray.take_hidden_app_update().unwrap().available);
+
+        tray.note_hidden_app_update(AppUpdateView {
+            current: "0.5.3".into(),
+            latest: Some("0.6.2".into()),
+            available: true,
+            skipped: false,
+            checked_at: Some(2_000),
+            url: "https://github.com/rrss-app/rrss/releases/tag/v0.6.2".into(),
+        });
+        tray.reset_hidden_state();
+        assert!(tray.take_hidden_app_update().is_none());
     }
 }

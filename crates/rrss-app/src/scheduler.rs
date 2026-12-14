@@ -22,6 +22,7 @@ mod operations;
 mod resources;
 mod response;
 mod runtime;
+mod update_check;
 pub(crate) use resources::BackgroundWork;
 pub use runtime::{FetchTicket, Scheduler};
 const DB_WRITE_ATTEMPTS: u32 = 4;
@@ -131,6 +132,11 @@ impl Scheduler {
                 .work
                 .scope(async move { shared.run_loop_with_interval(max_wait).await }),
         );
+        // 开发构建与测试不自动联网查新版本；手动检查不受影响。
+        if !cfg!(any(debug_assertions, test)) {
+            let shared = self.shared.clone();
+            tokio::spawn(self.shared.work.scope(update_check::run(shared)));
+        }
     }
 
     /// Fill each feed's rate-limit end from the in-memory cooldowns.

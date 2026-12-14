@@ -10,6 +10,10 @@
       "label": "When closing the window",
       "trayUnavailable": "The system tray isn’t available on this computer, so “Hide to system tray” will minimize the window instead."
     },
+    "update": {
+      "head": "Updates",
+      "label": "New version check"
+    },
     "model": {
       "head": "Models",
       "hint": "Connection addresses, protocols, and compatibility switches are under “Edit” on each connection on the Models page; per-model compatibility settings are under “Manage models”.",
@@ -444,7 +448,7 @@
       },
       "content": {
         "name": "Content network",
-        "hint": "Feeds, full text, images, site icons, media, and web page reading."
+        "hint": "Feeds, full text, images, site icons, media, web page reading, and update checks."
       },
       "api": {
         "name": "Model API",
@@ -763,6 +767,13 @@
         "tray": "Hide to system tray",
         "quit": "Quit"
       }
+    },
+    "app_update_check": {
+      "label": "Check for new versions",
+      "hint": "Checks GitHub using the content network proxy settings. Waits 24 hours after success and retries after an hour on failure. Only shows an in-app notice. No automatic downloads or installation.",
+      "control": "Check for new versions automatically",
+      "on": "On",
+      "off": "Off"
     },
     "pi_cache_warming": {
       "label": "Cache warming",

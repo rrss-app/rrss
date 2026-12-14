@@ -8,6 +8,7 @@ import {
 import type { Locator, Page } from "@playwright/test";
 import { createSettingsSchema } from "../src/settings/registry";
 import type {
+  AppUpdateView,
   DiscoverFeedsError,
   DiscoverFeedsResult,
   UiError,
@@ -789,6 +790,16 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
           exitReady: 0,
           trayLabels: null as unknown,
           closeChoices: [] as Array<{ choice: string; remember: boolean }>,
+        },
+        /** 应用新版本：`view` 是宿主记着的上次结果；手动检查查到 `remote`（null 表示已是最新），`error` 非空时模拟失败。 */
+        appUpdate: {
+          view: {
+            current: "0.5.3", latest: null, available: false, skipped: false, checked_at: null,
+            url: "https://code.example/rrss/releases/latest",
+          } as AppUpdateView,
+          remote: null as string | null,
+          error: null as UiError | null,
+          skipError: null as UiError | null,
         },
         /** 外部工具检测的结果（按服务名覆盖，没写的用 `default`）；浏览器登录挂起到 `finishMcpLogin`。 */
         mcpProbe: {
@@ -1690,6 +1701,24 @@ export async function installMockHost(page: Page, options: MockHostOptions = {})
                 return null;
               case "third_party_notices":
                 return "example-crate 1.0.0 (MIT)\nhttps://code.example/example-crate";
+              case "app_update_status":
+                return structuredClone(harness.appUpdate.view);
+              case "check_app_update": {
+                await wait(60);
+                if (harness.appUpdate.error) throw structuredClone(harness.appUpdate.error);
+                const latest = harness.appUpdate.remote;
+                const available = latest !== null && latest !== harness.appUpdate.view.current;
+                harness.appUpdate.view = {
+                  ...harness.appUpdate.view, latest, available, checked_at: Date.now(),
+                  skipped: available && harness.appUpdate.view.skipped && harness.appUpdate.view.latest === latest,
+                  url: available ? `https://code.example/rrss/releases/tag/v${latest}` : "https://code.example/rrss/releases/latest",
+                };
+                return structuredClone(harness.appUpdate.view);
+              }
+              case "skip_app_update":
+                if (harness.appUpdate.skipError) throw structuredClone(harness.appUpdate.skipError);
+                if (args.version === harness.appUpdate.view.latest) harness.appUpdate.view = { ...harness.appUpdate.view, skipped: true };
+                return structuredClone(harness.appUpdate.view);
               case "storage_page":
                 await wait(80);
                 return structuredClone({ ...state.storage, scanned_at: Date.now() });

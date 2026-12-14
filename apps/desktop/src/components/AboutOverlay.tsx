@@ -7,7 +7,8 @@ import { api } from "../lib/api";
 /** 第三方许可声明：发布构建才嵌入，读不到时显示说明。 */
 type Notices = { state: "loading" } | { state: "ready"; text: string } | { state: "missing" };
 
-export function AboutOverlay({ onClose, style, children }: { onClose: () => void; style?: CSSProperties; children?: ReactNode }) {
+/** `version`：版本与检查更新一行，由根壳提供；`children`：页脚前的附加入口。 */
+export function AboutOverlay({ onClose, style, version, children }: { onClose: () => void; style?: CSSProperties; version?: ReactNode; children?: ReactNode }) {
   const { t } = useTranslation("shell");
   const [notices, setNotices] = useState<Notices | null>(null);
   const request = useRef(0);
@@ -53,6 +54,7 @@ export function AboutOverlay({ onClose, style, children }: { onClose: () => void
               <li><Icon name="keyboard" size={14} />{t("about.factKeys")}</li>
             </ul>
             <p className="muted about-license">{t("about.license")}</p>
+            {version}
             {children}
             <div className="row about-actions">
               <button type="button" className="link-btn about-notices-link" onClick={showNotices}>{t("about.notices")}</button>

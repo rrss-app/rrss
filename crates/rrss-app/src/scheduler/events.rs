@@ -8,6 +8,8 @@ pub enum SchedulerEvent<'a> {
     Feed(&'a views::FeedUpdated),
     Status(&'a views::SchedulerSnapshot),
     VectorStale(&'a views::VectorSpaceStatusView),
+    /// 自动检查成功后的最新状态，是否提示由前端判断。
+    AppUpdate(&'a views::AppUpdateView),
 }
 
 type Listener = dyn Fn(SchedulerEvent<'_>) + Send + Sync;

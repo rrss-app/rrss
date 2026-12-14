@@ -54,6 +54,7 @@ import { Sidebar, type SidebarHandle } from "./app/Sidebar";
 import { createShellNavigation, type ShellLocation } from "./app/shellNavigation";
 import { createShellIntents } from "./app/shellIntents";
 import { WindowControls } from "./app/WindowControls";
+import { AppUpdateRow, updateDot, useAppUpdate } from "./app/appUpdate";
 
 const THEMES = ["system", "light", "dark"] as const;
 
@@ -105,6 +106,7 @@ function DesktopShell() {
   // 提示关掉后留 200ms 下沉淡出；换成新提示时直接在原处更新。
   const shownToast = useLingering(toast, 200);
   usePiInstallNotice(setToast);
+  const appUpdate = useAppUpdate(setToast);
   const [feedsSession] = useState(() => createFeedsSession(setToast));
   const [focus] = useState(() => createFocusSession(setToast, () => queries.fetchQuery(feedQueryOptions()), () => settingsChanged(queries)));
   const [column] = useState(() => createFocusSession(setToast, () => queries.fetchQuery(feedQueryOptions()), () => settingsChanged(queries), {
@@ -421,7 +423,7 @@ function DesktopShell() {
   const webCovered = top !== "web-warning" || commandPaletteOpen || !!webLinks.menu || !!pendingLeave || stack.includes("confirm");
   return <WebLinksContext.Provider value={webLinksValue}><div className="shell" data-web-embedded={webLinks.windows.embedded ? "" : undefined}>
     <Sidebar ref={sidebarRef} view={view} threadId={threadId} inert={trapBackground} feeds={feedsSession} feedsReturn={feedsReturn} onEditFeed={openFeedEdit} onView={nav.setView} onThread={selectThread} onThreadTitle={onThreadTitle}
-      onSearch={openSearch} onSettings={openSettings} onTitleSettings={managePool} onAsk={intents.ask} onAbout={openAbout} onAddFeed={openSubscribe}
+      onSearch={openSearch} onSettings={openSettings} onTitleSettings={managePool} onAsk={intents.ask} onAbout={openAbout} updateDot={updateDot(appUpdate.view)} onAddFeed={openSubscribe}
       columnId={columnId} onOpenColumn={openColumn} onColumnGone={nav.columnGone} notify={setToast} />
     <main className="main" inert={trapBackground}>
       <FocusScreen session={focus} active={view === "focus"} shortcuts={view === "focus" && stack.length === 0 && !commandPaletteOpen && !pendingLeave}
@@ -489,7 +491,7 @@ function DesktopShell() {
     {stack.includes("add-feed") && <AddFeedDialog rootRef={addFeedRootRef} style={layer("add-feed")} inert={modalTop !== "add-feed"} active={modalTop === "add-feed"}
       initialQuery={seeds.addFeed} onClose={closeAddFeed} onDone={(message) => setToast({ message })} onChanged={feedsChanged}
       onNetworkSettings={openNetworkSettings} />}
-    {stack.includes("about") && <AboutOverlay onClose={closeTop} style={layer("about")}>
+    {stack.includes("about") && <AboutOverlay onClose={closeTop} style={layer("about")} version={<AppUpdateRow update={appUpdate} />}>
       <SetupChecklistReopen notify={setToast} onShown={() => { closeTop(); nav.setView("focus"); intents.reopenChecklist(); }} />
     </AboutOverlay>}
     <FocusTraining ref={trainingRef} session={focus} open={stack.includes("training")} style={layer("training")} onOpen={openTraining} onClose={closeTop} notify={setToast} />

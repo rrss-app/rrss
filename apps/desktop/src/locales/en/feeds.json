@@ -12,6 +12,7 @@
     "settings": "Settings",
     "about": "About",
     "aboutTitle": "About RRSS",
+    "updateAvailable": "New version available",
     "searchTitle": "Search titles and body text (Ctrl+K)",
     "searchLabel": "Search",
     "navLabel": "Main views",

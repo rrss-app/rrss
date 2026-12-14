@@ -32,6 +32,7 @@ pub mod tool;
 pub mod translate;
 pub mod ui_error;
 pub mod ui_language;
+pub mod update;
 pub mod views;
 pub mod web;
 pub mod web_snapshot;
@@ -319,6 +320,7 @@ mod export_ts {
             SavePiSettingsArgs::decl(),
             PiProbe::decl(),
             PiInstallView::decl(),
+            AppUpdateView::decl(),
             NewRuleSpec::decl(),
             DiscoverFeedsRequest::decl(),
             DiscoverFeedsResult::decl(),

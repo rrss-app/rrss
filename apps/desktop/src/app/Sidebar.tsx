@@ -39,6 +39,8 @@ export const Sidebar = memo(forwardRef<SidebarHandle, {
   /** 选中会话的标题与是否已归档（对话页顶部据此提示「已归档」）。 */
   onThreadTitle: (id: number, title: string, archived: boolean) => void;
   onSearch: () => void; onSettings: () => void; onAbout: () => void;
+  /** 有没跳过的新版本：「关于」挂小圆点。 */
+  updateDot?: boolean;
   onTitleSettings: () => void;
   onAsk: Ask;
   /** 打开设置 → 订阅，用来添加订阅。 */
@@ -48,7 +50,7 @@ export const Sidebar = memo(forwardRef<SidebarHandle, {
   onOpenColumn: (id: string) => void;
   onColumnGone: () => void;
   notify: (notice: TreeNotice) => void;
-}>(function Sidebar({ view, threadId, inert, feeds, feedsReturn, onEditFeed, onView, onThread, onThreadTitle, onSearch, onSettings, onTitleSettings, onAsk, onAbout, onAddFeed, columnId, onOpenColumn, onColumnGone, notify }, ref) {
+}>(function Sidebar({ view, threadId, inert, feeds, feedsReturn, onEditFeed, onView, onThread, onThreadTitle, onSearch, onSettings, onTitleSettings, onAsk, onAbout, updateDot, onAddFeed, columnId, onOpenColumn, onColumnGone, notify }, ref) {
   const [list, setList] = useState<ThreadListView>(EMPTY_LIST);
   // 归档列表只在打开「已归档」、或当前会话不在主列表里（刚归档 / 从归档打开）时读取。
   const [archived, setArchived] = useState<ThreadView[] | null>(null);
@@ -106,7 +108,8 @@ export const Sidebar = memo(forwardRef<SidebarHandle, {
       onThread={onThread} onChanged={reload} notify={notify} titles={titles} />
     <div className="sidebar-foot">
       <button type="button" onClick={onSettings}><Icon name="settings" size={15} />{t("sidebar.settings")}</button>
-      <button type="button" onClick={onAbout}><Icon name="info" size={15} />{t("sidebar.about")}</button>
+      <button type="button" onClick={onAbout}><Icon name="info" size={15} />{t("sidebar.about")}
+        {updateDot ? <span className="sidebar-update-dot" role="img" aria-label={t("sidebar.updateAvailable")} /> : null}</button>
     </div>
   </aside>;
   return <aside className="sidebar" inert={inert}>
@@ -128,7 +131,8 @@ export const Sidebar = memo(forwardRef<SidebarHandle, {
       onArchived={() => { setArchived(null); setArchiveMode(true); }} notify={notify} titles={titles} />
     <div className="sidebar-foot">
       <button type="button" onClick={onSettings}><Icon name="settings" size={15} />{t("sidebar.settings")}</button>
-      <button type="button" onClick={onAbout}><Icon name="info" size={15} />{t("sidebar.about")}</button>
+      <button type="button" onClick={onAbout}><Icon name="info" size={15} />{t("sidebar.about")}
+        {updateDot ? <span className="sidebar-update-dot" role="img" aria-label={t("sidebar.updateAvailable")} /> : null}</button>
     </div>
   </aside>;
 }));

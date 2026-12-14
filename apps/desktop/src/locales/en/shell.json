@@ -80,7 +80,14 @@
     "notices": "Open-source licenses",
     "noticesLoading": "Loading…",
     "noticesMissing": "This build doesn't include third-party license notices; release builds do.",
-    "back": "Back"
+    "back": "Back",
+    "version": "Version {{version}}",
+    "checkUpdate": "Check for updates",
+    "checking": "Checking…",
+    "upToDate": "You're up to date",
+    "available": "Version {{version}} is available",
+    "download": "Download",
+    "checkFailed": "Couldn't check: {{reason}}"
   },
   "confirm": {
     "close": "Close",
@@ -89,6 +96,12 @@
   },
   "toast": {
     "dismiss": "Dismiss notification"
+  },
+  "update": {
+    "available": "RRSS {{version}} is available",
+    "view": "View",
+    "skip": "Skip this version",
+    "skipFailed": "Couldn't skip this version: {{reason}}"
   },
   "theme": {
     "system": "System",

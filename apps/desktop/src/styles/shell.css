@@ -178,6 +178,8 @@
   border-radius: var(--radius);
 }
 .sidebar-foot button:hover { color: var(--text); }
+/* 有没跳过的新版本：「关于」旁一个小圆点。 */
+.sidebar-update-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--brand-dot); }
 
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
 .focus, .digest, .main-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }

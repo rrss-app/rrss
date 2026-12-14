@@ -46,6 +46,8 @@ export function createApiStub(): ApiStub {
   handlers.set("windowExitReady", async () => {});
   // 同样没有托盘；根壳启动时交托盘菜单文字。
   handlers.set("trayInstall", async () => false);
+  // 浏览器预览没有宿主，也就没有版本检查结果。
+  handlers.set("appUpdateStatus", async () => null);
   handlers.set("moveTreeItems", ((...args: Parameters<ProductionApi["moveTreeItems"]>) => {
     const [items, parentFolderId, before] = args;
     const result = applyFeedTreeOrder(feeds, "move", { items, parentFolderId, before });

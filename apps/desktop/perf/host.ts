@@ -589,6 +589,10 @@ export function createPerfHostFactory(payload: HostPayload): PerfHost {
         return { controls: "windows", tray: true };
       case "window_presence":
         return "shown";
+      case "app_update_status":
+      case "check_app_update":
+      case "skip_app_update":
+        return { current: "0.5.3", latest: null, available: false, skipped: false, checked_at: null, url: "https://code.example/rrss/releases/latest" };
       case "window_exit_ready":
       case "window_minimize":
         return null;

@@ -2053,6 +2053,23 @@ pub struct PiInstallView {
     pub notice: Option<UiError>,
 }
 
+/// 应用新版本检查的结果。只比较版本、给出发布页地址，不下载也不替换程序。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AppUpdateView {
+    // 本程序版本，如 `0.5.3`。
+    pub current: String,
+    // 最近一次成功检查查到的最新正式版；从未查过或仓库还没有正式版时为空。
+    pub latest: Option<String>,
+    // `latest` 比本程序新。
+    pub available: bool,
+    // 用户跳过了 `latest` 这个版本：不再自动提示，手动检查仍显示。
+    pub skipped: bool,
+    // 最近一次成功检查的时间（毫秒）。
+    pub checked_at: Option<i64>,
+    // 发布页：有新版本时指向该版本，否则指向最新发布。
+    pub url: String,
+}
+
 /// 本地时区的绝对时间，供阅读器元信息等不需要相对说法的地方。
 pub fn format_time(ms: Option<i64>) -> String {
     let Some(ms) = ms else {

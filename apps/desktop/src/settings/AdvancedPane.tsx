@@ -33,6 +33,14 @@ export function AdvancedPane({ onAsk, onEditStateChange }: {
   return (
     <div className="advanced-pane">
       <WindowGroup report={report("close-action")} />
+      <section className="settings-group settings-section" aria-label={t("advanced.update.head")}>
+        <div className="settings-section-meta">
+          <div className="settings-group-head"><h4>{t("advanced.update.head")}</h4></div>
+        </div>
+        <div className="settings-section-body">
+          <SettingsRows ids={["app_update_check"]} label={t("advanced.update.label")} onEditStateChange={report("app-update")} />
+        </div>
+      </section>
       <section className="settings-group settings-section" aria-label={t("advanced.ui.aria")}>
         <div className="settings-section-meta">
           <div className="settings-group-head"><h4>{t("advanced.ui.head")}</h4></div>

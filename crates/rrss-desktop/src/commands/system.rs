@@ -247,12 +247,48 @@ pub async fn third_party_notices(app: AppHandle) -> Option<String> {
 /// 与 `scripts/third-party-notices.mjs` 写的首行一致。
 const NOTICES_HEADER: &str = "THIRD-PARTY SOFTWARE NOTICES";
 
+/// 上次检查新版本的结果，不联网。
+#[tauri::command]
+pub async fn app_update_status(state: State<'_, AppState>) -> Result<AppUpdateView, UiError> {
+    with_db("app_update_status", state.db_path.clone(), |conn| {
+        rrss_app::update::status(conn).map_err(UiError::from)
+    })
+    .await
+}
+
+/// 用户手动检查：立即联网查一次（内容网络用途的代理）。
+#[tauri::command]
+pub async fn check_app_update(state: State<'_, AppState>) -> Result<AppUpdateView, UiError> {
+    let network = state.network.clone();
+    crate::commands::logged("check_app_update", async move {
+        rrss_app::update::check_now(&network)
+            .await
+            .map_err(UiError::from)
+    })
+    .await
+}
+
+/// 跳过某个版本：之后自动检查不再提示它。
+#[tauri::command]
+pub async fn skip_app_update(
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<AppUpdateView, UiError> {
+    with_db("skip_app_update", state.db_path.clone(), move |conn| {
+        rrss_app::update::skip(conn, &version).map_err(UiError::from)
+    })
+    .await
+}
+
 command_handler![
     log_client,
     log_set_level,
     log_export,
     window_chrome,
     third_party_notices,
+    app_update_status,
+    check_app_update,
+    skip_app_update,
     digest_list,
     digest,
     settings_schema,

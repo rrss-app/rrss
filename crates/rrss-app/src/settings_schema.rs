@@ -451,6 +451,17 @@ const DEFS: &[Def] = &[
         affects_pi: false,
         write: None,
     },
+    // 自动检查公开仓库的最新发布；只提示、不下载。
+    Def {
+        id: crate::update::AUTO_CHECK_KEY,
+        domain: SettingDomain::Reader,
+        level: SettingLevel::L1,
+        kind: Kind::Bool,
+        default: "1",
+        apply: SettingApply::Immediate,
+        affects_pi: false,
+        write: None,
+    },
     Def {
         id: crate::ui_language::SETTING,
         domain: SettingDomain::Reader,

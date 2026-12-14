@@ -286,6 +286,10 @@ pub fn run() -> anyhow::Result<()> {
                         SchedulerEvent::VectorStale(view) => {
                             tray.note_hidden_vector_stale(view.clone());
                         }
+                        // 藏在托盘时不弹提示，等用户唤回窗口再交给前端。
+                        SchedulerEvent::AppUpdate(view) => {
+                            tray.note_hidden_app_update(view.clone())
+                        }
                     }
                     return;
                 }
@@ -293,6 +297,7 @@ pub fn run() -> anyhow::Result<()> {
                     SchedulerEvent::Feed(feed) => handle.emit("feed:updated", feed),
                     SchedulerEvent::Status(snapshot) => handle.emit("scheduler:updated", snapshot),
                     SchedulerEvent::VectorStale(view) => handle.emit("vector-space:stale", view),
+                    SchedulerEvent::AppUpdate(view) => handle.emit(tray::APP_UPDATE_EVENT, view),
                 };
                 if let Err(error) = result {
                     tracing::warn!(%error, "emit scheduler event");

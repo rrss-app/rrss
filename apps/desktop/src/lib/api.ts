@@ -6,6 +6,7 @@ import { isTauri } from "./preview";
 import type { SelectedBlock } from "./selection";
 import { nameBuiltInFeeds } from "./feedNames";
 import type {
+  AppUpdateView,
   ClientLogLevel,
   LogStatusView,
   LogUnavailableReason,
@@ -429,6 +430,12 @@ export const api = {
   logExport: () => invoke<string | null>("log_export", { labels: dialogLabels("diag.dialog.title", "diag.dialog.filter") }),
   /** 第三方许可声明全文；只有发布构建嵌入了，其余（含浏览器预览）为 null。 */
   thirdPartyNotices: (): Promise<string | null> => isTauri() ? invoke<string | null>("third_party_notices") : Promise.resolve(null),
+  /** 上次检查新版本的结果，不联网；浏览器预览没有宿主时为 null。 */
+  appUpdateStatus: (): Promise<AppUpdateView | null> => isTauri() ? invoke<AppUpdateView>("app_update_status") : Promise.resolve(null),
+  /** 用户手动检查新版本：立即联网查一次公开仓库的最新发布。 */
+  checkAppUpdate: () => invoke<AppUpdateView>("check_app_update"),
+  /** 跳过某个版本：之后自动检查不再提示它。 */
+  skipAppUpdate: (version: string) => invoke<AppUpdateView>("skip_app_update", { version }),
   /** 自绘标题栏：窗口三键按宿主给的平台样子画；没有宿主（浏览器预览）时为 null，不画三键。 */
   /** 首帧前取一次：设置原值与宿主解析出的界面语言。浏览器预览没有宿主时为 null。 */
   uiLanguage: (): Promise<UiLanguageView | null> => isTauri() ? invoke<UiLanguageView>("ui_language") : Promise.resolve(null),
@@ -696,6 +703,11 @@ export function onChatContext(cb: (event: ChatContextEvent) => void): Promise<Un
 /** 对话引擎后台下载的进度与结论；离开设置页也照常推送。 */
 export function onPiInstall(cb: (view: PiInstallView) => void): Promise<UnlistenFn> {
   return onWebEvent<PiInstallView>("pi:install", cb);
+}
+
+/** 每次自动检查成功后同步状态；托盘隐藏期间仅在唤回后送达最后一次结果。 */
+export function onAppUpdate(cb: (view: AppUpdateView) => void): Promise<UnlistenFn> {
+  return onWebEvent<AppUpdateView>("app:update", cb);
 }
 /** 一行进度（「正在查阅本地文章」等）；空文本表示清除。 */
 export function onChatStatus(cb: (event: ChatStatusEvent) => void): Promise<UnlistenFn> {

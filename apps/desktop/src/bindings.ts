@@ -299,6 +299,7 @@ message: string,
  * 托管 Pi 的安装目录，只供展示。
  */
 dir: string, error?: UiError, notice?: UiError, };
+export type AppUpdateView = { current: string, latest: string | null, available: boolean, skipped: boolean, checked_at: number | null, url: string, };
 export type NewRuleSpec = { polarity: string, dimension: string, pattern: string, weight: number, scope_kind: string, scope_id: number, };
 export type DiscoverFeedsRequest = { "kind": "start", request_id: string, url: string, } | { "kind": "cancel", request_id: string, };
 export type DiscoverFeedsResult = { "kind": "candidates", candidates: Array<DiscoveredFeed>, } | { "kind": "rsshub_available" } | { "kind": "cancelled" };

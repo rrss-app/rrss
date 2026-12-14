@@ -106,6 +106,7 @@ export const REGISTRY = {
   chat_auto_title: { hint: true },
   pi_auto_update: { hint: true, control: true, on: true, off: true },
   close_action: { hint: true, options: ["ask", "tray", "quit"] },
+  app_update_check: { hint: true, control: true, on: true, off: true },
   ui_language: { options: ["system", "zh-CN", "en"] },
   ai_output_language: { hint: true, options: ["ui", "zh-CN", "en"] },
   pi_cache_warming: { hint: true, options: ["off", "streaming", "idle"], optionHints: ["streaming", "idle"] },
