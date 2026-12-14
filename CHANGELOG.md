@@ -4,23 +4,26 @@ User-visible changes in each version. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-14
+
 ### Added
 
-- RRSS now checks GitHub for new versions and shows a notice and a dot on About when one is available. Automatic checks wait 24 hours after success and retry after an hour on failure. You can open the release page or skip that version. About shows the current version with a Check for updates button, and automatic checks can be turned off in Settings → Advanced → Updates. It only notifies; nothing is downloaded or installed.
+- RRSS checks GitHub for new releases and shows a notification and a dot next to About when an update is available. Open the release page, skip that version, or check manually in About. Automatic checks run daily and retry after an hour if they fail. You can turn them off in Settings → Advanced → Updates. RRSS never downloads or installs updates automatically.
 
 ### Changed
 
-- Switching chats while history is loading now releases inactive conversations sooner. The reader releases audio and video resources when you leave an article and uses less temporary memory when correcting a file's media type.
-- Scrolling through Focus skips re-rendering unchanged article cards, reducing work as you browse.
-- Closing the reader releases the previous article's page elements sooner, reducing memory retained after reading long articles.
-- Focus uses less memory during full refreshes and ranks new articles faster in large libraries, especially when several feeds update in a row. It also skips redundant writes and opens faster during refreshes in libraries with many unscored articles.
-- RRSS frees cold SQLite page caches after it has been in the system tray for a minute and keeps the two most recently used idle connections warm.
-- Article images now load lazily as you scroll instead of pre-decoding off-screen images in the background, reducing renderer and GPU memory usage when reading image-heavy articles and browsing across multiple articles.
-- Smaller application: the Windows executable is about 22% smaller and its download about 18% smaller.
+- Focus ranks new articles faster in large libraries and uses less memory during full refreshes. It skips redundant writes and opens faster while many articles are still waiting to be scored.
+- Focus skips rendering unchanged cards as you scroll. The reader loads images as they approach the screen, reducing memory use in articles with many images.
+- Closing an article frees its page content and media resources sooner. The reader uses less temporary memory when correcting a file’s media type. Switching chats while history is loading also releases inactive conversations sooner.
+- After a minute in the system tray, RRSS frees inactive database caches and keeps the two most recently used idle connections warm.
+- In Windows MSVC build tests, the executable was about 22% smaller and the download about 18% smaller.
 
 ### Fixed
 
-- Turning "Why this" on or off in Focus's View menu now only shows or hides the reasons on the cards; it no longer reloads the list, reorders articles or jumps back to the top.
+- Turning “Why this” on or off in Focus now updates the cards in place, keeping the article order and your scroll position.
+- The reader keeps your place as images load or translations change the layout.
+- If a related article or source view fails to open, the reader no longer adds an extra step to the Back button. Closing an article opened from Feeds or a web page no longer causes an unnecessary Focus reload.
+- After an hour or more in the system tray, Focus reliably returns to the top of the latest articles when you restore the window.
 
 ## [0.5.3] - 2026-12-10
 
